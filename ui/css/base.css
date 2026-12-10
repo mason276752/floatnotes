@@ -1,0 +1,158 @@
+/* Theme variables, fonts and resets.
+   --pad and --grip must match PAD / GRIP in src/main.rs and js/util.js. */
+
+:root {
+  --pad: 16px;
+  --grip: 18px;
+  --gap: 22px;
+  --radius: 10px;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+
+  --c-red: #ff5f57;
+  --c-orange: #ff9f0a;
+  --c-yellow: #ffd60a;
+  --c-green: #32d74b;
+  --c-blue: #0a84ff;
+  --c-purple: #bf5af2;
+  --c-pink: #ff4f8b;
+  --c-gray: #98989d;
+}
+
+.theme-dark {
+  color-scheme: dark;
+  --hdr-bg: #3a3e41;
+  --card-bg: #2b2f32;
+  --note-bg: #34383b;
+  --note-bg-hover: #393d41;
+  --row-hover: rgba(255, 255, 255, .055);
+  --row-active: rgba(255, 255, 255, .09);
+  --text: #e8e9ea;
+  --text-2: #babec1;
+  --text-dim: #8e9499;
+  --text-faint: #666d72;
+  --line: rgba(255, 255, 255, .075);
+  --line-strong: rgba(255, 255, 255, .2);
+  --accent: #5ec35e;
+  --accent-ink: #0f2a0f;
+  --danger: #e5534b;
+  --round-bg: #45494d;
+  --round-bg-hover: #51565a;
+  --input-bg: #24272a;
+  --shadow: 0 10px 26px rgba(0, 0, 0, .36), 0 2px 6px rgba(0, 0, 0, .26);
+  --ring: 0 0 0 .5px rgba(0, 0, 0, .7), inset 0 .5px 0 rgba(255, 255, 255, .06);
+  --menu-bg: rgba(48, 52, 55, .98);
+  --code-bg: rgba(0, 0, 0, .26);
+  --mark: rgba(255, 214, 10, .32);
+  --pill-border: rgba(255, 255, 255, .62);
+  --pill-bg: rgba(64, 68, 72, .5);
+  --tint: 13%;
+  /* code windows (Xcode-dark-like highlighting) */
+  --cb-bg: #1e2124;
+  --cb-bar: #282b2e;
+  --cb-border: rgba(255, 255, 255, .07);
+  --hl-text: #dfe1e3;
+  --hl-keyword: #ff7ab2;
+  --hl-string: #ff8170;
+  --hl-number: #d9c97c;
+  --hl-comment: #7f8c98;
+  --hl-title: #67b7a4;
+  --hl-type: #dabaff;
+  --hl-attr: #78c2b3;
+  --hl-built: #b281eb;
+  --hl-meta: #ffa14f;
+  --hl-tag: #5dd8ff;
+}
+
+.theme-light {
+  color-scheme: light;
+  --hdr-bg: #f2f2f3;
+  --card-bg: #ffffff;
+  --note-bg: #f5f5f6;
+  --note-bg-hover: #eeeef0;
+  --row-hover: rgba(0, 0, 0, .04);
+  --row-active: rgba(0, 0, 0, .07);
+  --text: #1e2124;
+  --text-2: #43484d;
+  --text-dim: #7a8086;
+  --text-faint: #a7acb1;
+  --line: rgba(0, 0, 0, .08);
+  --line-strong: rgba(0, 0, 0, .2);
+  --accent: #2fa24c;
+  --accent-ink: #ffffff;
+  --danger: #d93f36;
+  --round-bg: #e9eaec;
+  --round-bg-hover: #dedfe2;
+  --input-bg: #ececee;
+  --shadow: 0 10px 26px rgba(0, 0, 0, .15), 0 2px 6px rgba(0, 0, 0, .09);
+  --ring: 0 0 0 .5px rgba(0, 0, 0, .16);
+  --menu-bg: rgba(252, 252, 253, .98);
+  --code-bg: rgba(0, 0, 0, .055);
+  --mark: rgba(255, 200, 0, .38);
+  --pill-border: rgba(0, 0, 0, .38);
+  --pill-bg: rgba(255, 255, 255, .6);
+  --tint: 10%;
+  /* code windows (Xcode-light-like highlighting) */
+  --cb-bg: #f7f8f9;
+  --cb-bar: #eceef0;
+  --cb-border: rgba(0, 0, 0, .08);
+  --hl-text: #262626;
+  --hl-keyword: #ad3da4;
+  --hl-string: #d12f1b;
+  --hl-number: #272ad8;
+  --hl-comment: #707f8c;
+  --hl-title: #3e8087;
+  --hl-type: #703daa;
+  --hl-attr: #947100;
+  --hl-built: #804fb8;
+  --hl-meta: #78492a;
+  --hl-tag: #0b4f79;
+}
+
+.fs-s { font-size: 12.5px; }
+.fs-m { font-size: 13.5px; }
+.fs-l { font-size: 15px; }
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Hiragino Sans", "Helvetica Neue", sans-serif;
+  line-height: 1.45;
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
+html:lang(zh-CN) body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif; }
+html:lang(ja) body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Helvetica Neue", sans-serif; }
+html:lang(en) body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang TC", sans-serif; }
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: default;
+  -webkit-appearance: none;
+  appearance: none;
+  outline: none;
+}
+
+input, textarea, [contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+[hidden] { display: none !important; }
+
+svg { display: block; }

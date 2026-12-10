@@ -1,0 +1,117 @@
+/* Note cards in a folder, in search results and in the trash. */
+
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 12px 10px;
+}
+
+.note {
+  --nc: transparent;
+  position: relative;
+  background: var(--note-bg);
+  border-radius: 8px;
+  padding: 10px 12px 10px 15px;
+  box-shadow: inset 3px 0 0 var(--nc);
+  transition: background .12s, box-shadow .12s;
+}
+
+.note:hover,
+.note.kb { background: var(--note-bg-hover); }
+
+.note[data-color] { background: color-mix(in srgb, var(--nc) var(--tint), var(--note-bg)); }
+.note[data-color]:hover { background: color-mix(in srgb, var(--nc) calc(var(--tint) + 4%), var(--note-bg)); }
+
+.note[data-color="red"] { --nc: var(--c-red); }
+.note[data-color="orange"] { --nc: var(--c-orange); }
+.note[data-color="yellow"] { --nc: var(--c-yellow); }
+.note[data-color="green"] { --nc: var(--c-green); }
+.note[data-color="blue"] { --nc: var(--c-blue); }
+.note[data-color="purple"] { --nc: var(--c-purple); }
+.note[data-color="pink"] { --nc: var(--c-pink); }
+.note[data-color="gray"] { --nc: var(--c-gray); }
+
+.note.editing {
+  box-shadow: inset 3px 0 0 var(--nc), 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+.note .body { position: relative; }
+
+.note .md { max-height: 16em; overflow: hidden; }
+.note.editing .md { max-height: none; overflow: visible; }
+
+.note.clipped .md {
+  -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent);
+  mask-image: linear-gradient(to bottom, #000 72%, transparent);
+}
+
+.note .meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: .8em;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.note .meta .tag {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.note .meta .tag i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 5px;
+  background: var(--fc, var(--text-faint));
+}
+
+.note .actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity .12s;
+}
+
+.note:hover .actions { opacity: 1; }
+
+.note .actions button {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  color: var(--text-dim);
+  background: var(--note-bg-hover);
+}
+
+.note .actions button:hover { color: var(--text); background: var(--round-bg); }
+.note .actions button.danger:hover { color: #fff; background: var(--danger); }
+.note .actions svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.snippet {
+  color: var(--text-2);
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+
+.snippet mark {
+  background: var(--mark);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}

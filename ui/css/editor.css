@@ -1,0 +1,78 @@
+/* The two note editors and the toolbar under them. */
+
+.note .editor-md {
+  display: block;
+  width: 100%;
+  min-height: 1.45em;
+  border: 0;
+  outline: none;
+  padding: 0;
+  margin: 0;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  line-height: 1.45;
+  caret-color: var(--accent);
+}
+.note .editor-md::placeholder { color: var(--text-faint); }
+
+.note .editor-rich {
+  position: relative;
+  min-height: 1.45em;
+  outline: none;
+  cursor: text;
+  caret-color: var(--accent);
+}
+.note .editor-rich.is-empty::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+.note .editor-rich a { cursor: text; }
+.note .editor-rich hr { cursor: default; }
+.note .editor-rich .cb-bar { cursor: default; }
+.note .editor-rich .codeblock pre { caret-color: var(--accent); }
+.note .editor-rich th,
+.note .editor-rich td { min-width: 3.5em; }
+
+.note .toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0;
+  margin: 8px -6px -4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.note .toolbar button {
+  height: 26px;
+  min-width: 22px;
+  padding: 0 3px;
+  border-radius: 6px;
+  color: var(--text-dim);
+  display: grid;
+  place-items: center;
+}
+.note .toolbar button:hover { background: var(--row-hover); color: var(--text); }
+.note .toolbar svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.note .toolbar .sp { flex: 1; }
+.note .toolbar .mode {
+  display: flex;
+  padding: 2px;
+  height: 24px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--input-bg) 70%, transparent);
+}
+.note .toolbar .mode span {
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 20px;
+  color: var(--text-faint);
+}
+.note .toolbar .mode span.on { background: var(--round-bg-hover); color: var(--text); }
+.note .toolbar .done { color: var(--accent); margin-left: 3px; }

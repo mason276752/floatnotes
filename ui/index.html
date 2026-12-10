@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FloatNotes</title>
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/layout.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/notes.css">
+  <link rel="stylesheet" href="css/markdown.css">
+  <link rel="stylesheet" href="css/code.css">
+  <link rel="stylesheet" href="css/editor.css">
+  <link rel="stylesheet" href="css/settings.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body class="theme-dark side-right fs-m">
+  <div id="root">
+    <div id="grip" title="Drag to resize · Click to hide"><div class="pill"></div></div>
+
+    <div id="panel">
+      <header id="header" class="card">
+        <button id="btn-back" class="icon-btn" title="Back (Esc)" hidden>
+          <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+        </button>
+        <div id="title" class="title">FloatNotes</div>
+        <div id="search-wrap" hidden>
+          <svg class="search-glyph" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5l5 5"/></svg>
+          <input id="search" type="text" placeholder="Search notes" spellcheck="false" autocomplete="off">
+        </div>
+        <div class="hdr-actions">
+          <button id="btn-search" class="icon-btn accent" title="Search (⌘F)">
+            <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5l5 5"/></svg>
+          </button>
+          <button id="btn-close-search" class="icon-btn" title="Close search (Esc)" hidden>
+            <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+          <button id="btn-empty-trash" class="text-btn danger" hidden>Empty</button>
+          <button id="btn-add" class="round-btn accent" title="New">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <main id="content" class="card">
+        <div id="view" tabindex="-1"></div>
+        <footer id="footer">
+          <button id="btn-trash" class="round-btn danger" title="Trash">
+            <svg viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.9 12.2h9.2L17.5 7M10.2 10.5v5.5M13.8 10.5v5.5"/></svg>
+            <span id="trash-badge" class="badge" hidden></span>
+          </button>
+          <div id="footer-info"></div>
+          <button id="btn-settings" class="round-btn" title="Settings (⌘,)">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </footer>
+        <div id="drop-hint" hidden><div>Drop to create a note</div></div>
+        <div id="toast" class="toast" hidden></div>
+      </main>
+    </div>
+  </div>
+
+  <div id="menu" class="menu" hidden></div>
+
+</body>
+</html>
