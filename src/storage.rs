@@ -382,6 +382,17 @@ fn civil(days: i64) -> (i64, u32, u32) {
     (y, m, d)
 }
 
+/// (year, month, day) -> days since 1970-01-01. Inverse of `civil`.
+pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = (i64::from(m) + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 fn ymd(secs: u64) -> String {
     let (y, m, d) = civil((secs / 86_400) as i64);
     format!("{y:04}-{m:02}-{d:02}")
@@ -493,6 +504,14 @@ mod tests {
         assert!(!old.sync.enabled && old.sync.path_style);
         let s = Settings { language: "fr".into(), ..Default::default() }.sanitized();
         assert_eq!(s.language, "zh-TW");
+    }
+
+    #[test]
+    fn civil_round_trip() {
+        for days in [-1000, 0, 19_723, 20_797, 60_000] {
+            let (y, m, d) = civil(days);
+            assert_eq!(days_from_civil(y, m, d), days);
+        }
     }
 
     #[test]

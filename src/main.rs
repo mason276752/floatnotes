@@ -63,6 +63,8 @@ const SYNC_STATE: &str = "sync-state.json";
 /// The last document both sides agreed on; lets the merge tell real conflicts
 /// (both sides edited the same note) from one-sided edits.
 const SYNC_BASE: &str = "sync-base.json";
+/// Note files last read from / written to the bucket, so unchanged ones aren't downloaded again.
+const SYNC_CACHE: &str = "sync-cache.json";
 /// Quiet time after an edit before syncing it.
 const SYNC_AFTER_EDIT: Duration = Duration::from_secs(8);
 
@@ -76,11 +78,13 @@ enum UserEvent {
     External(String),
     SyncFetched {
         token: u64,
-        result: Result<sync::Fetched, SyncError>,
+        result: Result<sync::Remote, SyncError>,
+        cache: sync::Cache,
     },
     SyncPushed {
         token: u64,
         result: Result<sync::Pushed, SyncError>,
+        cache: sync::Cache,
     },
     SyncTested(Result<bool, SyncError>),
 }
@@ -94,7 +98,9 @@ struct Syncer {
     next_periodic: Option<Instant>,
     token: u64,
     retries: u8,
-    fetched_etag: Option<String>,
+    /// What the last fetch found in the bucket; consumed by the push.
+    remote: Option<sync::Remote>,
+    cache: sync::Cache,
     /// Waiting for the UI to merge (it answers with "syncMerged").
     merge_deadline: Option<Instant>,
     /// Document being pushed; becomes the new sync base once it's stored.
@@ -440,7 +446,9 @@ impl App {
         if self.syncer.state.target != target.id() {
             // A different bucket / prefix / account: start from scratch.
             self.syncer.state = sync::State { target: target.id(), ..Default::default() };
+            self.syncer.cache = sync::Cache::default();
             self.storage.remove(SYNC_BASE);
+            self.storage.remove(SYNC_CACHE);
             let _ = self.storage.save_json(SYNC_STATE, &self.syncer.state);
         }
         self.syncer.busy = true;
@@ -449,23 +457,30 @@ impl App {
         self.emit(self.sync_status_json());
         let token = self.syncer.token;
         let proxy = self.proxy.clone();
+        let mut cache = self.syncer.cache.clone();
         std::thread::spawn(move || {
-            let result = sync::fetch_notes(&sync::Client::new(target));
-            let _ = proxy.send_event(UserEvent::SyncFetched { token, result });
+            let result = sync::fetch(&sync::Client::new(target), &mut cache);
+            let _ = proxy.send_event(UserEvent::SyncFetched { token, result, cache });
         });
     }
 
-    fn on_sync_fetched(&mut self, token: u64, result: Result<sync::Fetched, SyncError>) {
+    fn keep_cache(&mut self, cache: sync::Cache) {
+        self.syncer.cache = cache;
+        let _ = self.storage.save_json(SYNC_CACHE, &self.syncer.cache);
+    }
+
+    fn on_sync_fetched(&mut self, token: u64, result: Result<sync::Remote, SyncError>, cache: sync::Cache) {
         if token != self.syncer.token || !self.syncer.busy {
             return;
         }
+        self.keep_cache(cache);
         match result {
             Err(err) => self.finish_sync(Err(err)),
-            Ok(fetched) => {
-                self.syncer.fetched_etag = fetched.etag;
+            Ok(remote) => {
                 self.syncer.merge_deadline = Some(Instant::now() + Duration::from_secs(20));
                 let base = self.storage.load_json(SYNC_BASE).unwrap_or(Value::Null);
-                self.emit(json!({ "type": "syncRemote", "token": token, "remote": fetched.doc, "base": base }));
+                self.emit(json!({ "type": "syncRemote", "token": token, "remote": remote.doc, "base": base }));
+                self.syncer.remote = Some(remote);
             }
         }
     }
@@ -487,35 +502,33 @@ impl App {
             Ok(t) => t,
             Err(err) => return self.finish_sync(Err(err)),
         };
-        let body = if msg["push"].as_bool().unwrap_or(true) { serde_json::to_vec(&data).ok() } else { None };
-        let cond = match self.syncer.fetched_etag.clone() {
-            Some(etag) => sync::Precondition::IfMatch(etag),
-            None => sync::Precondition::IfNoneMatch,
+        let Some(remote) = self.syncer.remote.take() else {
+            return self.finish_sync(Err(SyncError::Local("nothing was fetched".into())));
         };
-        let referenced = sync::referenced_images(&data);
         let uploaded: HashSet<String> = self.syncer.state.uploaded.iter().cloned().collect();
         let images_dir = self.storage.images_dir();
-        self.syncer.merged = Some(data);
+        self.syncer.merged = Some(data.clone());
         let token = self.syncer.token;
         let proxy = self.proxy.clone();
+        let mut cache = self.syncer.cache.clone();
         std::thread::spawn(move || {
             let client = sync::Client::new(target);
-            let result = sync::push(&client, body.as_deref(), cond, &images_dir, &referenced, &uploaded);
-            let _ = proxy.send_event(UserEvent::SyncPushed { token, result });
+            let result = sync::push(&client, &data, &remote, &mut cache, &images_dir, &uploaded);
+            let _ = proxy.send_event(UserEvent::SyncPushed { token, result, cache });
         });
     }
 
-    fn on_sync_pushed(&mut self, token: u64, result: Result<sync::Pushed, SyncError>) {
+    fn on_sync_pushed(&mut self, token: u64, result: Result<sync::Pushed, SyncError>, cache: sync::Cache) {
         if token != self.syncer.token || !self.syncer.busy {
             return;
         }
+        self.keep_cache(cache);
         match result {
             Ok(pushed) => {
                 if let Some(doc) = self.syncer.merged.take() {
                     let _ = self.storage.save_json(SYNC_BASE, &doc);
                 }
                 let st = &mut self.syncer.state;
-                st.etag = pushed.etag.or(self.syncer.fetched_etag.take());
                 for name in pushed.uploaded {
                     if !st.uploaded.contains(&name) {
                         st.uploaded.push(name);
@@ -544,6 +557,7 @@ impl App {
         s.retries = 0;
         s.merge_deadline = None;
         s.merged = None;
+        s.remote = None;
         match result {
             Ok(()) => {
                 s.status = "ok";
@@ -570,7 +584,7 @@ impl App {
         };
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
-            let result = sync::fetch_notes(&sync::Client::new(target)).map(|f| f.doc.is_some());
+            let result = sync::probe(&sync::Client::new(target));
             let _ = proxy.send_event(UserEvent::SyncTested(result));
         });
     }
@@ -780,8 +794,8 @@ impl App {
     fn on_user_event(&mut self, ev: UserEvent) {
         match ev {
             UserEvent::Ipc(raw) => self.on_ipc(&raw),
-            UserEvent::SyncFetched { token, result } => self.on_sync_fetched(token, result),
-            UserEvent::SyncPushed { token, result } => self.on_sync_pushed(token, result),
+            UserEvent::SyncFetched { token, result, cache } => self.on_sync_fetched(token, result, cache),
+            UserEvent::SyncPushed { token, result, cache } => self.on_sync_pushed(token, result, cache),
             UserEvent::SyncTested(result) => self.on_sync_tested(result),
             UserEvent::HandleIpc(raw) => {
                 if raw == "click" && self.last_hide.elapsed() > Duration::from_millis(250) {
@@ -1160,6 +1174,8 @@ fn main() {
     }
     app.syncer.state =
         app.storage.load_json(SYNC_STATE).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    app.syncer.cache =
+        app.storage.load_json(SYNC_CACHE).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     // Only touch the Keychain if sync was ever configured.
     if !app.settings.sync.access_key.is_empty() {
         app.secret = sync::load_secret();

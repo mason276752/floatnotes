@@ -66,11 +66,27 @@
 | Backblaze B2 | `https://s3.<region>.backblazeb2.com` | 例如 `us-west-004` | 開 |
 | MinIO（自架） | `http://<主機>:9000` | `us-east-1` | 開 |
 
-- 需要的權限只有該前綴底下的 `GetObject` / `PutObject`。
+- 需要的權限：該前綴底下的 `GetObject`、`PutObject`、`DeleteObject`，以及 Bucket 的 `ListBucket`（限該前綴即可）。
 - Secret Access Key 存在 macOS **鑰匙圈**（服務名 `app.floatnotes.s3`），不會寫進設定檔。重新編譯過的 App 第一次讀鑰匙圈時，macOS 可能會問一次是否允許。
-- 遠端結構：`<bucket>/<前綴>/notes.json`（整份筆記）＋ `<前綴>/images/`（圖片）。
+- 雲端上的筆記**是一般的 Markdown 檔，可以直接看、直接改**：
+
+  ```text
+  <bucket>/<前綴>/
+    README.md                       說明這個資料夾
+    notes/<資料夾>/<標題>.md         每則筆記一個檔（圖片用相對路徑連到 images/）
+    trash/<標題>.md                  垃圾桶裡的筆記
+    images/<檔名>                    圖片
+    manifest.json                   只放結構：資料夾順序與顏色、筆記 id、時間、內容雜湊、刪除紀錄
+  ```
+
+  - 在 S3 主控台（或任何工具）**改了某個 `.md`**，下次同步會帶回 App；**放進新的 `.md`** 到 `notes/<資料夾>/` 會變成新筆記。
+  - 在雲端**刪掉** `.md` 不會刪除筆記（會被重新上傳）；要刪請在 App 裡刪。
+  - 改筆記的第一行（標題）或移到別的資料夾，雲端檔名會跟著改。
+  - 只會上傳內容有變的檔案；沒變的筆記也不會重新下載（本機有快取）。
+  - 舊版的單一 `notes.json` 格式會在第一次同步時自動轉換。
 - 什麼時候同步：啟動時、編輯停下來 8 秒後、依「自動同步」間隔、按「立即同步」或選單列的「立即同步」。
-- 合併規則：每則筆記以最後一次變更為準（編輯、移動、刪除、放回都算）；永久刪除會留下墓碑，讓其他裝置也刪掉；兩邊都改過同一則時，較舊的那份會另存成「（衝突副本）」。寫回遠端時用 `If-Match`，別台剛好同時寫入就重新抓下來再合併。
+- 合併規則：每則筆記以最後一次變更為準（編輯、移動、刪除、放回都算）；永久刪除會留下墓碑，讓其他裝置也刪掉；兩邊都改過同一則時，較舊的那份會另存成「（衝突副本）」。
+- 寫入順序：先寫有變的 `.md`（`If-Match` 上次看到的版本），最後寫 `manifest.json`（`If-Match`）；別台剛好同時寫入就重新抓下來再合併。FloatNotes 寫的檔案會帶 `x-amz-meta-floatnotes-sha256`，用來分辨「別台寫到一半」和「有人手動改過」。
 - 新裝置（還只有歡迎筆記）第一次同步會直接採用雲端的資料，不會把歡迎筆記混進去。
 - **內容沒有另外加密**（傳輸走 HTTPS），請用私有 Bucket。
 
@@ -101,6 +117,7 @@ cargo test
 notes.json      所有資料夾、筆記與垃圾桶
 settings.json   設定（不含 Secret）
 sync-state.json / sync-base.json   同步狀態與上次同步的版本（用來判斷衝突）
+sync-cache.json                     雲端筆記檔的本機快取（避免每次重新下載）
 images/         貼上或拖進來的圖片（筆記內以 img/<檔名> 參照）
 backups/        每天一份 notes.json，保留 14 份
 Exports/        匯出的 Markdown
@@ -114,7 +131,7 @@ Exports/        匯出的 Markdown
 src/main.rs     事件迴圈、面板狀態機（顯示/隱藏/滑鼠偵測）、JS 橋接、單一實例
 src/native.rs   AppKit 呼叫：視窗層級與 Spaces 行為、滑動動畫、螢幕與滑鼠、焦點交還
 src/storage.rs  存檔（原子寫入）、設定、圖片、備份、匯出、LaunchAgent
-src/sync.rs     S3 用戶端（自己實作 AWS SigV4）、條件式寫入、圖片同步、鑰匙圈
+src/sync/       mod（同步流程、鑰匙圈）、s3（S3 用戶端：自己實作 AWS SigV4、列表、條件式寫入）、layout（雲端檔案配置：每則筆記一個 .md）
 src/tray.rs     選單列圖示（多語言）與 App 選單（讓 ⌘C/⌘V/⌘Z 在 WebView 裡能用）
 build.rs        把整個 ui/ 嵌進執行檔（floatnotes:// 依路徑提供）
 scripts/        bundle.sh（打包 .app）、make-icon.swift（畫 App 圖示）

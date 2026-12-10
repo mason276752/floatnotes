@@ -1,6 +1,7 @@
-// Sync: Rust fetches the bucket's notes.json and hands it here (syncRemote);
-// we merge it with the local document and send the result back (syncMerged),
-// which Rust stores locally and uploads.
+// Sync: Rust reads the bucket (manifest.json + one Markdown file per note),
+// rebuilds the notes document and hands it here (syncRemote); we merge it with
+// the local document and send the result back (syncMerged), which Rust stores
+// locally and writes back as files (see src/sync).
 
 import { send } from './bridge.js';
 import { t } from './i18n.js';
