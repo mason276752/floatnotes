@@ -2,6 +2,7 @@
 // or .txt/.md files dropped in from other apps (new note, or into the open editor).
 
 import { addNoteWithText, reorder } from '../actions.js';
+import { send } from '../bridge.js';
 import { activeEditor, insertImage, insertText } from '../editor/editor.js';
 import { uploadImage } from '../images.js';
 import { findNote, folderById, ui } from '../state.js';
@@ -139,6 +140,13 @@ export function wireDragAndDrop() {
       if (dropTarget) reorder(drag, dropTarget);
       clearDropMarks();
       drag = null;
+      return;
+    }
+    // SideNotes themes are installed, not turned into notes.
+    const themes = Array.from(e.dataTransfer.files || []).filter((f) => /\.sntheme$/i.test(f.name));
+    if (themes.length) {
+      clearDropMarks();
+      for (const f of themes) f.text().then((content) => send('installTheme', { name: f.name, content }));
       return;
     }
     const ed = overEditor(e.target);

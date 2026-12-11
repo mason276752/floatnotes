@@ -70,7 +70,7 @@ export function preText(pre) {
     for (const c of node.childNodes) {
       if (c.nodeType === 3) s += c.nodeValue;
       else if (c.nodeName === 'BR') s += '\n';
-      else if (c.nodeType === 1 && c.classList.contains('cb-bar')) continue;
+      else if (c.nodeType === 1 && c.classList.contains('cb-ui')) continue;
       else if (isBlock(c)) {
         if (s && !s.endsWith('\n')) s += '\n';
         walk(c);
@@ -256,7 +256,7 @@ function blocksOf(parent, ctx) {
     run = [];
   };
   for (const node of parent.childNodes) {
-    if (node.nodeType === 1 && (SKIP_TAGS.has(node.tagName) || node.classList.contains('cb-bar'))) continue;
+    if (node.nodeType === 1 && (SKIP_TAGS.has(node.tagName) || node.classList.contains('cb-ui'))) continue;
     if (!isBlock(node)) {
       if (node.nodeType === 1 || node.nodeType === 3) run.push(node);
       continue;

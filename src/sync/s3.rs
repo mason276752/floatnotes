@@ -522,6 +522,7 @@ mod tests {
             access_key: "AKIAIOSFODNN7EXAMPLE".into(),
             path_style,
             interval_min: 5,
+            ..Default::default()
         };
         Target::from_settings(&s, Some("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into())).unwrap()
     }

@@ -34,7 +34,7 @@ function select(range) {
 export function placeCaret(root, offset) {
   const range = document.createRange();
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => (n.parentElement && n.parentElement.closest('.cb-bar') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    acceptNode: (n) => (n.parentElement && n.parentElement.closest('.cb-ui') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });
   let node;
   let placed = false;

@@ -3,25 +3,38 @@
 .notes {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 2px 12px 10px;
+  gap: 10px;
 }
 
+/* Each note is a card of its own, floating over the desktop. */
 .note {
   --nc: transparent;
+  --n-bg: var(--note-bg);
+  --n-text: var(--note-text);
+  --n-dim: var(--note-dim);
+  --n-faint: var(--note-faint);
+  --n-link: var(--note-link);
+  --n-btn: var(--note-btn);
+  --n-title: var(--note-title, var(--n-text));
   position: relative;
-  background: var(--note-bg);
-  border-radius: 8px;
-  padding: 10px 12px 10px 15px;
-  box-shadow: inset 3px 0 0 var(--nc);
-  transition: background .12s, box-shadow .12s;
+  background-color: var(--n-bg);
+  background-image: var(--n-grad, none);
+  color: var(--n-text);
+  border-radius: 12px;
+  padding: 12px 14px;
+  box-shadow: var(--card-shadow), var(--ring);
+  transition: box-shadow .12s, filter .12s;
 }
 
-.note:hover,
-.note.kb { background: var(--note-bg-hover); }
+.theme-dark .note:hover, .theme-dark .note.kb { filter: brightness(1.07); }
+.theme-light .note:hover, .theme-light .note.kb { filter: brightness(.975); }
 
-.note[data-color] { background: color-mix(in srgb, var(--nc) var(--tint), var(--note-bg)); }
-.note[data-color]:hover { background: color-mix(in srgb, var(--nc) calc(var(--tint) + 4%), var(--note-bg)); }
+/* A colored note: the card is tinted with its color and the title (heading or
+   first line) is the same hue, lighter on dark cards and darker on light ones. */
+.note[data-color] {
+  --n-bg: color-mix(in srgb, var(--nc) var(--tint), var(--note-bg));
+  --n-title: hsl(from var(--nc) h s var(--title-l));
+}
 
 .note[data-color="red"] { --nc: var(--c-red); }
 .note[data-color="orange"] { --nc: var(--c-orange); }
@@ -33,7 +46,7 @@
 .note[data-color="gray"] { --nc: var(--c-gray); }
 
 .note.editing {
-  box-shadow: inset 3px 0 0 var(--nc), 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent);
+  box-shadow: var(--card-shadow), 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent);
 }
 
 .note .body { position: relative; }
@@ -52,7 +65,7 @@
   gap: 8px;
   margin-top: 6px;
   font-size: .8em;
-  color: var(--text-faint);
+  color: var(--n-dim);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -61,7 +74,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-weight: 600;
-  color: var(--text-dim);
+  color: var(--n-dim);
 }
 
 .note .meta .tag i {
@@ -91,16 +104,16 @@
   border-radius: 6px;
   display: grid;
   place-items: center;
-  color: var(--text-dim);
-  background: var(--note-bg-hover);
+  color: var(--n-btn);
+  background: color-mix(in srgb, var(--n-text) 9%, var(--n-bg));
 }
 
-.note .actions button:hover { color: var(--text); background: var(--round-bg); }
+.note .actions button:hover { color: var(--n-text); background: color-mix(in srgb, var(--n-text) 16%, var(--n-bg)); }
 .note .actions button.danger:hover { color: #fff; background: var(--danger); }
 .note .actions svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .snippet {
-  color: var(--text-2);
+  color: var(--n-text);
   word-break: break-word;
   display: -webkit-box;
   -webkit-line-clamp: 4;

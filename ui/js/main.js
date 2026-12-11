@@ -7,6 +7,7 @@ import { t } from './i18n.js';
 import { wireDragAndDrop } from './interactions/dnd.js';
 import { wireGrip } from './interactions/grip.js';
 import { wireKeyboard } from './interactions/keyboard.js';
+import { wireSwipe } from './interactions/swipe.js';
 import { flushSecretInput, flushAll, wireView } from './interactions/view.js';
 import { toHtml } from './markdown/render.js';
 import { domToMarkdown } from './markdown/serialize.js';
@@ -25,6 +26,7 @@ on('init', (msg) => {
   store.settings = { ...store.settings, ...incoming, sync: { ...store.settings.sync, ...(incoming.sync || {}) } };
   store.secretSaved = !!msg.secretSaved;
   store.meta = { version: msg.version || '', dataDir: msg.dataDir || '' };
+  if (msg.theme) setTheme(msg.theme);
   applySettings();
   const loaded = normalize(msg.data);
   store.data = loaded || seed();
@@ -69,6 +71,36 @@ on('syncStatus', (msg) => {
   showSyncStatus();
 });
 
+function setTheme(msg) {
+  if (msg.data !== undefined) store.theme = { name: msg.name || '', data: msg.data || null };
+  if (Array.isArray(msg.themes)) store.themes = msg.themes;
+}
+
+// The active theme changed (picked, installed, or its file was edited).
+on('theme', (msg) => {
+  setTheme(msg);
+  applySettings();
+  if (ui.view === 'settings' || ui.view === 'themes') render();
+});
+
+on('themes', (msg) => {
+  if (msg.gallery) {
+    store.gallery = msg.themes;
+    store.downloadingThemes = false;
+    store.themes = msg.themes.map(({ name, bundled }) => ({ name, bundled }));
+  } else {
+    setTheme(msg);
+  }
+  if (ui.view === 'settings' || ui.view === 'themes') render();
+});
+
+on('themesDownloaded', (msg) => {
+  const n = (msg.added || []).length;
+  toast(n ? t('toast.themesDownloaded', { n }) : t('toast.themesUpToDate'));
+});
+
+on('themeInstalled', (msg) => toast(t('toast.themeInstalled', { name: (msg.name || '').replace(/\.sntheme$/i, '') })));
+
 on('syncRemote', onSyncRemote);
 
 on('syncTest', (msg) => {
@@ -93,12 +125,19 @@ on('flushAndQuit', () => {
   send('quit');
 });
 
-on('error', (msg) => toast(errorText(msg)));
+on('error', (msg) => {
+  if (msg.code === 'themesDownload' && store.downloadingThemes) {
+    store.downloadingThemes = false;
+    if (ui.view === 'themes') render();
+  }
+  toast(errorText(msg));
+});
 
 wireView();
 wireKeyboard();
 wireDragAndDrop();
 wireGrip();
+wireSwipe();
 
 // Pure functions exposed for the end-to-end checks.
 window.FN_TEST = { toHtml, domToMarkdown, mergeDocs, normalize, plain, getData: () => store.data };

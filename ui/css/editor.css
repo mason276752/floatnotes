@@ -11,12 +11,12 @@
   resize: none;
   overflow: hidden;
   background: transparent;
-  color: var(--text);
+  color: var(--n-text);
   font: inherit;
   line-height: 1.45;
   caret-color: var(--accent);
 }
-.note .editor-md::placeholder { color: var(--text-faint); }
+.note .editor-md::placeholder { color: var(--n-faint); }
 
 .note .editor-rich {
   position: relative;
@@ -28,12 +28,11 @@
 .note .editor-rich.is-empty::before {
   content: attr(data-placeholder);
   position: absolute;
-  color: var(--text-faint);
+  color: var(--n-faint);
   pointer-events: none;
 }
 .note .editor-rich a { cursor: text; }
 .note .editor-rich hr { cursor: default; }
-.note .editor-rich .cb-bar { cursor: default; }
 .note .editor-rich .codeblock pre { caret-color: var(--accent); }
 .note .editor-rich th,
 .note .editor-rich td { min-width: 3.5em; }
@@ -52,11 +51,11 @@
   min-width: 22px;
   padding: 0 3px;
   border-radius: 6px;
-  color: var(--text-dim);
+  color: var(--n-btn);
   display: grid;
   place-items: center;
 }
-.note .toolbar button:hover { background: var(--row-hover); color: var(--text); }
+.note .toolbar button:hover { background: color-mix(in srgb, var(--n-text) 10%, transparent); color: var(--n-text); }
 .note .toolbar svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .note .toolbar .sp { flex: 1; }
 .note .toolbar .mode {

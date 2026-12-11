@@ -4,7 +4,7 @@
 :root {
   --pad: 16px;
   --grip: 18px;
-  --gap: 22px;
+  --gap: 12px;
   --radius: 10px;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
 
@@ -45,10 +45,13 @@
   --mark: rgba(255, 214, 10, .32);
   --pill-border: rgba(255, 255, 255, .62);
   --pill-bg: rgba(64, 68, 72, .5);
-  --tint: 13%;
-  /* code windows (Xcode-dark-like highlighting) */
+  /* How much of a note's color goes into its card, and how light its title is. */
+  --tint: 24%;
+  --title-l: 76%;
+  --card-shadow: 0 6px 18px rgba(0, 0, 0, .34), 0 1px 3px rgba(0, 0, 0, .28);
+  /* code blocks (Xcode-dark-like highlighting) */
   --cb-bg: #1e2124;
-  --cb-bar: #282b2e;
+  --cb-button: #2c2f33;
   --cb-border: rgba(255, 255, 255, .07);
   --hl-text: #dfe1e3;
   --hl-keyword: #ff7ab2;
@@ -90,10 +93,12 @@
   --mark: rgba(255, 200, 0, .38);
   --pill-border: rgba(0, 0, 0, .38);
   --pill-bg: rgba(255, 255, 255, .6);
-  --tint: 10%;
-  /* code windows (Xcode-light-like highlighting) */
+  --tint: 30%;
+  --title-l: 31%;
+  --card-shadow: 0 6px 16px rgba(0, 0, 0, .1), 0 1px 3px rgba(0, 0, 0, .08);
+  /* code blocks (Xcode-light-like highlighting) */
   --cb-bg: #f7f8f9;
-  --cb-bar: #eceef0;
+  --cb-button: #eceef0;
   --cb-border: rgba(0, 0, 0, .08);
   --hl-text: #262626;
   --hl-keyword: #ad3da4;
@@ -106,6 +111,22 @@
   --hl-built: #804fb8;
   --hl-meta: #78492a;
   --hl-tag: #0b4f79;
+}
+
+/* What note cards are made of. A SideNotes theme (js/theme.js) overrides these
+   on body.sn, and per color on .note[data-color]. */
+.theme-dark,
+.theme-light {
+  --note-text: var(--text);
+  --note-dim: var(--text-faint);
+  --note-faint: var(--text-faint);
+  --note-link: var(--accent);
+  --note-btn: var(--text-dim);
+  --hdr-text: var(--text);
+  --hdr-btn: var(--accent);
+  --list-text: var(--text);
+  --list-dim: var(--text-faint);
+  --folder-ico: var(--text-dim);
 }
 
 .fs-s { font-size: 12.5px; }

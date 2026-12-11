@@ -70,7 +70,7 @@
   font-weight: 700;
   display: grid;
   place-items: center;
-  box-shadow: 0 0 0 2px var(--card-bg);
+  box-shadow: 0 0 0 2px var(--hdr-bg);
 }
 
 .section {
@@ -82,10 +82,35 @@
   padding: 10px 22px 5px;
 }
 
+/* Section titles between cards (search results) sit on a small pill of their
+   own, since there's only the desktop behind them. */
+#view > .section {
+  display: table;
+  margin: 4px 0 8px 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--hdr-bg);
+  color: var(--text-dim);
+  box-shadow: var(--card-shadow), var(--ring);
+}
+#view > .section ~ .section { margin-top: 14px; }
+
+/* A card holding rows (the folder list, folders in search results). */
+.list-card {
+  background: var(--card-bg);
+  color: var(--list-text);
+  border-radius: 12px;
+  padding: 6px 0;
+  box-shadow: var(--card-shadow), var(--ring);
+}
+
 .empty {
-  padding: 46px 28px 20px;
+  padding: 34px 24px 22px;
   text-align: center;
   color: var(--text-dim);
+  background: var(--card-bg);
+  border-radius: 12px;
+  box-shadow: var(--card-shadow), var(--ring);
 }
 
 .empty svg {
@@ -131,7 +156,7 @@ kbd {
   height: 21px;
   flex: none;
   fill: none;
-  stroke: var(--text-dim);
+  stroke: var(--folder-ico);
   stroke-width: 1.5;
   stroke-linejoin: round;
 }
@@ -150,7 +175,7 @@ kbd {
 
 .row .count {
   font-size: .86em;
-  color: var(--text-dim);
+  color: var(--list-dim);
   font-variant-numeric: tabular-nums;
 }
 

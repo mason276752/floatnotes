@@ -4,8 +4,9 @@
 //! Everything in here must be called on the main thread (the tao event loop
 //! callback runs there).
 
-use std::ffi::{CString, c_void};
+use std::ffi::{CStr, CString, c_void};
 
+use block2::RcBlock;
 use objc2::encode::{Encode, Encoding};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -231,6 +232,108 @@ pub fn screen_under_mouse() -> Option<Screen> {
         })
         .copied()
         .or_else(|| all.first().copied())
+}
+
+// ---------------------------------------------------------------------------
+// Folder picker
+// ---------------------------------------------------------------------------
+
+fn rust_string(ns: Id) -> Option<String> {
+    if ns.is_null() {
+        return None;
+    }
+    let ptr: *const std::os::raw::c_char = unsafe { msg_send![ns, UTF8String] };
+    (!ptr.is_null()).then(|| unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned())
+}
+
+/// Let the user pick (or create) a folder. The panel isn't modal and sits
+/// above the floating panel; `on_done` gets the path, or None if cancelled.
+pub fn choose_folder(message: &str, start: Option<&str>, on_done: impl Fn(Option<String>) + 'static) {
+    unsafe {
+        let panel: Id = msg_send![class!(NSOpenPanel), openPanel];
+        if panel.is_null() {
+            on_done(None);
+            return;
+        }
+        let _: () = msg_send![panel, setCanChooseFiles: false];
+        let _: () = msg_send![panel, setCanChooseDirectories: true];
+        let _: () = msg_send![panel, setCanCreateDirectories: true];
+        let _: () = msg_send![panel, setAllowsMultipleSelection: false];
+        let _: () = msg_send![panel, setMessage: ns_string(message)];
+        if let Some(dir) = start.filter(|d| std::path::Path::new(d).is_dir()) {
+            let url: Id = msg_send![class!(NSURL), fileURLWithPath: ns_string(dir), isDirectory: true];
+            let _: () = msg_send![panel, setDirectoryURL: url];
+        }
+        const MODAL_PANEL_LEVEL: isize = 8;
+        let _: () = msg_send![panel, setLevel: MODAL_PANEL_LEVEL];
+        let handler = RcBlock::new(move |response: isize| {
+            const MODAL_RESPONSE_OK: isize = 1;
+            let path = if response == MODAL_RESPONSE_OK {
+                let url: Id = msg_send![panel, URL];
+                if url.is_null() { None } else { rust_string(msg_send![url, path]) }
+            } else {
+                None
+            };
+            on_done(path);
+        });
+        let _: () = msg_send![panel, beginWithCompletionHandler: &*handler];
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Scrolling over other apps
+// ---------------------------------------------------------------------------
+
+/// One trackpad (or Magic Mouse) scroll event, as the fingers moved.
+#[derive(Clone, Copy, Debug)]
+pub struct Scroll {
+    /// Finger movement in points: + is right / down, whatever the "natural
+    /// scrolling" setting.
+    pub dx: f64,
+    pub dy: f64,
+    /// The fingers just touched down: a new gesture.
+    pub began: bool,
+    /// Coasting after the fingers lifted.
+    pub momentum: bool,
+    /// Seconds since boot.
+    pub time: f64,
+}
+
+/// Watch scroll events going to other apps. This only observes (the events
+/// still reach their app) and, unlike watching keys, needs no Accessibility
+/// permission. Events without precise deltas (classic mouse wheels) are
+/// skipped. The monitor lasts as long as the returned object is kept.
+pub fn monitor_scroll(on_scroll: impl Fn(Scroll) + 'static) -> Option<Retained<AnyObject>> {
+    const MASK_SCROLL_WHEEL: u64 = 1 << 22;
+    const PHASE_BEGAN: usize = 1;
+    let handler = RcBlock::new(move |event: *mut AnyObject| {
+        if event.is_null() {
+            return;
+        }
+        unsafe {
+            let precise: bool = msg_send![event, hasPreciseScrollingDeltas];
+            if !precise {
+                return;
+            }
+            let dx: f64 = msg_send![event, scrollingDeltaX];
+            let dy: f64 = msg_send![event, scrollingDeltaY];
+            let inverted: bool = msg_send![event, isDirectionInvertedFromDevice];
+            let phase: usize = msg_send![event, phase];
+            let momentum: usize = msg_send![event, momentumPhase];
+            let time: f64 = msg_send![event, timestamp];
+            // The deltas say where the content goes; with natural scrolling
+            // ("inverted") that is where the fingers go.
+            let sign = if inverted { 1.0 } else { -1.0 };
+            on_scroll(Scroll {
+                dx: dx * sign,
+                dy: dy * sign,
+                began: phase & PHASE_BEGAN != 0,
+                momentum: momentum != 0,
+                time,
+            });
+        }
+    });
+    unsafe { msg_send![class!(NSEvent), addGlobalMonitorForEventsMatchingMask: MASK_SCROLL_WHEEL, handler: &*handler] }
 }
 
 // ---------------------------------------------------------------------------

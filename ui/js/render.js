@@ -1,6 +1,7 @@
 // Rendering the current view and moving between views.
 
 import { commitRename } from './actions.js';
+import { send } from './bridge.js';
 import { caretOffset } from './editor/caret.js';
 import { activeEditor, commitEdit, mountEditor } from './editor/editor.js';
 import { t } from './i18n.js';
@@ -9,6 +10,7 @@ import { syncErrorText } from './sync.js';
 import { $, $$, colorVar, esc } from './util.js';
 import { viewFolder, viewFolders, viewSearch, viewTrash } from './views/lists.js';
 import { viewSettings } from './views/settings.js';
+import { viewThemes } from './views/themes.js';
 
 const view = $('#view');
 
@@ -33,8 +35,9 @@ export function render(anim) {
   }
   const scroll = view.scrollTop;
 
+  document.body.dataset.view = ui.view;
   renderHeader();
-  const html = { folder: viewFolder, search: viewSearch, trash: viewTrash, settings: viewSettings }[ui.view] || viewFolders;
+  const html = { folder: viewFolder, search: viewSearch, trash: viewTrash, settings: viewSettings, themes: viewThemes }[ui.view] || viewFolders;
   view.innerHTML = html();
   view.classList.remove('in-fwd', 'in-back');
   if (anim) {
@@ -60,7 +63,7 @@ function renderHeader() {
   if (folder) {
     title.innerHTML = (folder.color ? `<span class="dot" style="background:${colorVar(folder.color)}"></span>` : '') + esc(folder.name);
   } else {
-    title.textContent = { trash: t('title.trash'), settings: t('title.settings') }[v] || 'FloatNotes';
+    title.textContent = { trash: t('title.trash'), settings: t('title.settings'), themes: t('title.themes') }[v] || 'FloatNotes';
   }
 
   $('#search-wrap').hidden = v !== 'search';
@@ -138,6 +141,9 @@ export function go(viewName, params = {}, { push = true, anim = 'in-fwd' } = {})
   ui.kb = -1;
   Object.assign(ui, params);
   render(anim);
+  // Themes may have been added to the folder since.
+  if (viewName === 'settings') send('listThemes');
+  if (viewName === 'themes') send('themeGallery');
 }
 
 export function back() {

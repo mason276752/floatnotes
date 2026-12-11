@@ -9,6 +9,7 @@
 //! settings.json     typed `Settings`
 //! images/           pasted / dropped images, referenced from notes as img/<name>
 //! backups/          one copy of notes.json per day, last 14 kept
+//! themes/           SideNotes-compatible themes (*.sntheme, JSON), read by the web UI
 //! ```
 
 use std::fs;
@@ -33,8 +34,11 @@ pub struct Settings {
     pub side: String,
     /// Width of the panel cards, in points.
     pub width: f64,
-    /// Slide the panel in when the pointer rests on the screen edge.
-    pub reveal_on_hover: bool,
+    /// Opacity of the whole panel, MIN_OPACITY ..= 1.0.
+    pub opacity: f64,
+    /// A two-finger swipe inwards with the pointer on the screen edge opens the panel.
+    #[serde(alias = "revealOnHover")]
+    pub edge_swipe: bool,
     /// Slide the panel out when another app is clicked.
     pub hide_on_blur: bool,
     /// Show a small pull tab on the screen edge while the panel is hidden.
@@ -48,6 +52,8 @@ pub struct Settings {
     pub language: String,
     /// Note editor: "rich" (what you see is what you get) | "markdown" (source).
     pub editor_mode: String,
+    /// File name of the SideNotes theme in themes/ to use; empty = the built-in look.
+    pub color_theme: String,
     pub sync: SyncSettings,
 }
 
@@ -55,6 +61,8 @@ pub struct Settings {
 #[serde(default, rename_all = "camelCase")]
 pub struct SyncSettings {
     pub enabled: bool,
+    /// Where to sync: "s3" or "git" (one at a time).
+    pub provider: String,
     /// e.g. https://s3.us-east-1.amazonaws.com, https://<account>.r2.cloudflarestorage.com, http://localhost:9000
     pub endpoint: String,
     pub region: String,
@@ -66,6 +74,11 @@ pub struct SyncSettings {
     pub path_style: bool,
     /// Minutes between automatic syncs; 0 = only after edits and on demand.
     pub interval_min: u32,
+    /// Git: the notes folder (a git working tree FloatNotes keeps the notes in).
+    pub git_dir: String,
+    /// Git: remote URL; empty = commit locally only.
+    pub git_remote: String,
+    pub git_branch: String,
 }
 
 impl Default for SyncSettings {
@@ -79,6 +92,10 @@ impl Default for SyncSettings {
             access_key: String::new(),
             path_style: true,
             interval_min: 5,
+            provider: "s3".into(),
+            git_dir: String::new(),
+            git_remote: String::new(),
+            git_branch: "main".into(),
         }
     }
 }
@@ -92,7 +109,8 @@ impl Default for Settings {
             font_size: "m".into(),
             side: "right".into(),
             width: 330.0,
-            reveal_on_hover: true,
+            opacity: 1.0,
+            edge_swipe: true,
             hide_on_blur: true,
             show_handle: true,
             handle_position: 0.5,
@@ -100,6 +118,7 @@ impl Default for Settings {
             launch_at_login: false,
             language: "zh-TW".into(),
             editor_mode: "rich".into(),
+            color_theme: String::new(),
             sync: SyncSettings::default(),
         }
     }
@@ -108,6 +127,7 @@ impl Default for Settings {
 impl Settings {
     pub const MIN_WIDTH: f64 = 260.0;
     pub const MAX_WIDTH: f64 = 640.0;
+    pub const MIN_OPACITY: f64 = 0.3;
 
     pub fn sanitized(mut self) -> Self {
         if !matches!(self.theme.as_str(), "dark" | "light" | "system") {
@@ -123,6 +143,10 @@ impl Settings {
             self.width = Settings::default().width;
         }
         self.width = self.width.clamp(Self::MIN_WIDTH, Self::MAX_WIDTH).round();
+        if !self.opacity.is_finite() {
+            self.opacity = 1.0;
+        }
+        self.opacity = self.opacity.clamp(Self::MIN_OPACITY, 1.0);
         if !self.handle_position.is_finite() {
             self.handle_position = 0.5;
         }
@@ -133,6 +157,9 @@ impl Settings {
         if self.editor_mode != "markdown" {
             self.editor_mode = "rich".into();
         }
+        if !self.color_theme.is_empty() && !is_theme_name(&self.color_theme) {
+            self.color_theme.clear();
+        }
         let s = &mut self.sync;
         s.endpoint = s.endpoint.trim().trim_end_matches('/').to_string();
         s.region = s.region.trim().to_string();
@@ -140,6 +167,15 @@ impl Settings {
         s.prefix = s.prefix.trim().trim_matches('/').to_string();
         s.access_key = s.access_key.trim().to_string();
         s.interval_min = s.interval_min.min(24 * 60);
+        if s.provider != "git" {
+            s.provider = "s3".into();
+        }
+        s.git_dir = s.git_dir.trim().to_string();
+        s.git_remote = s.git_remote.trim().to_string();
+        s.git_branch = s.git_branch.trim().to_string();
+        if s.git_branch.is_empty() {
+            s.git_branch = "main".into();
+        }
         self
     }
 
@@ -290,6 +326,51 @@ impl Storage {
         fs::read(self.dir.join(name)).ok().and_then(|b| serde_json::from_slice(&b).ok())
     }
 
+    // ------------------------------------------------------------ themes
+
+    pub fn themes_dir(&self) -> PathBuf {
+        self.dir.join("themes")
+    }
+
+    /// Installed themes, by file name.
+    pub fn list_themes(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.themes_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| is_theme_name(n))
+            .collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names
+    }
+
+    /// Path of an installed theme, if `name` is a plain theme file name.
+    pub fn theme_path(&self, name: &str) -> Option<PathBuf> {
+        is_theme_name(name).then(|| self.themes_dir().join(name))
+    }
+
+    /// Copy a theme in (e.g. a dropped file) after checking it parses; returns
+    /// the file name it was saved under.
+    pub fn install_theme(&self, name: &str, content: &str) -> Result<String, String> {
+        parse_theme(content)?;
+        let base = Path::new(name).file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        let stem = if base.to_lowercase().ends_with(".sntheme") {
+            &base[..base.len() - ".sntheme".len()]
+        } else {
+            base.rsplit_once('.').map_or(base, |(stem, _)| stem)
+        };
+        let stem: String = stem.chars().filter(|c| !matches!(c, '/' | '\\' | ':') && !c.is_control()).collect();
+        let stem = stem.trim().trim_start_matches('.');
+        let file = format!("{}.sntheme", if stem.is_empty() { "Theme" } else { stem });
+        if !is_theme_name(&file) {
+            return Err("unusable file name".into());
+        }
+        fs::create_dir_all(self.themes_dir()).map_err(|e| e.to_string())?;
+        write_atomic(&self.themes_dir().join(&file), content.as_bytes()).map_err(|e| e.to_string())?;
+        Ok(file)
+    }
+
     pub fn save_json<T: Serialize>(&self, name: &str, value: &T) -> std::io::Result<()> {
         let bytes = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
         write_atomic(&self.dir.join(name), &bytes)
@@ -348,6 +429,28 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Accept only plain file names (no separators, no leading dot).
+/// A theme file name: "<name>.sntheme", no path, not hidden.
+fn is_theme_name(name: &str) -> bool {
+    name.len() > ".sntheme".len()
+        && name.len() <= 160
+        && name.ends_with(".sntheme")
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
+}
+
+/// A theme's JSON (the web UI interprets it; see ui/js/theme.js).
+pub fn parse_theme(content: &str) -> Result<Value, String> {
+    if content.len() > 1 << 20 {
+        return Err("the file is larger than 1 MB".into());
+    }
+    let value: Value = serde_json::from_str(content).map_err(|e| e.to_string())?;
+    if !value.is_object() {
+        return Err("not a JSON object".into());
+    }
+    Ok(value)
+}
+
 fn safe_file_name(name: &str) -> Option<String> {
     let ok = !name.is_empty()
         && name.len() <= 128
@@ -493,9 +596,14 @@ mod tests {
         assert_eq!(s.width, Settings::MAX_WIDTH);
         assert_eq!(s.side, "right");
         assert_eq!(s.theme, "dark");
+        assert_eq!(Settings { opacity: 0.0, ..Default::default() }.sanitized().opacity, Settings::MIN_OPACITY);
+        assert_eq!(Settings { opacity: f64::NAN, ..Default::default() }.sanitized().opacity, 1.0);
         let parsed: Settings = serde_json::from_str(r#"{"side":"left"}"#).unwrap();
         assert!(parsed.left());
-        assert!(parsed.reveal_on_hover);
+        assert!(parsed.edge_swipe);
+        // Replaces revealOnHover; an old "off" stays off.
+        let old: Settings = serde_json::from_str(r#"{"revealOnHover":false}"#).unwrap();
+        assert!(!old.edge_swipe);
         // Settings files from before i18n / sync existed get the new defaults.
         let old: Settings = serde_json::from_str(r#"{"theme":"light","width":300}"#).unwrap();
         let old = old.sanitized();
@@ -504,6 +612,26 @@ mod tests {
         assert!(!old.sync.enabled && old.sync.path_style);
         let s = Settings { language: "fr".into(), ..Default::default() }.sanitized();
         assert_eq!(s.language, "zh-TW");
+    }
+
+    #[test]
+    fn themes() {
+        let dir = std::env::temp_dir().join(format!("floatnotes-themes-{}", std::process::id()));
+        let storage = Storage { dir: dir.clone() };
+        assert!(storage.list_themes().is_empty());
+        assert_eq!(storage.install_theme("Fresh.sntheme", r#"{"any":{}}"#).unwrap(), "Fresh.sntheme");
+        // Paths are dropped, the extension is forced, hidden names are refused.
+        assert_eq!(storage.install_theme("../../evil.json", "{}").unwrap(), "evil.sntheme");
+        assert_eq!(storage.install_theme(".sntheme", "{}").unwrap(), "Theme.sntheme");
+        assert!(storage.install_theme("Bad.sntheme", "{not json").is_err());
+        assert!(storage.install_theme("List.sntheme", "[1, 2]").is_err());
+        assert_eq!(storage.list_themes(), ["evil.sntheme", "Fresh.sntheme", "Theme.sntheme"]);
+        assert!(storage.theme_path("../x.sntheme").is_none() && storage.theme_path("x.json").is_none());
+        let s = Settings { color_theme: "../x.sntheme".into(), ..Default::default() }.sanitized();
+        assert_eq!(s.color_theme, "");
+        let s = Settings { color_theme: "Fresh.sntheme".into(), ..Default::default() }.sanitized();
+        assert_eq!(s.color_theme, "Fresh.sntheme");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

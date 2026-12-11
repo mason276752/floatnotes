@@ -5,6 +5,7 @@ import { send } from './bridge.js';
 import { setLanguage, t } from './i18n.js';
 import { render } from './render.js';
 import { forceFlush, seed, store, ui } from './state.js';
+import { applyTheme } from './theme.js';
 import { $ } from './util.js';
 
 const dark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -12,7 +13,9 @@ const dark = window.matchMedia('(prefers-color-scheme: dark)');
 export function applySettings() {
   const s = store.settings;
   const body = document.body;
-  const isDark = s.theme === 'system' ? dark.matches : s.theme !== 'light';
+  const wantDark = s.theme === 'system' ? dark.matches : s.theme !== 'light';
+  // A SideNotes theme may be made for one appearance only, or insist on one.
+  const isDark = applyTheme(store.theme.data, wantDark);
   body.classList.toggle('theme-dark', isDark);
   body.classList.toggle('theme-light', !isDark);
   body.classList.toggle('side-left', s.side === 'left');
@@ -45,6 +48,13 @@ export function setSetting(key, value) {
   }
   send('settings', { settings: store.settings });
   if (ui.view === 'settings' || key === 'language') render();
+}
+
+/** Several sync settings at once (e.g. turning sync on with a provider). */
+export function setSyncFields(fields) {
+  store.settings = { ...store.settings, sync: { ...store.settings.sync, ...fields } };
+  send('settings', { settings: store.settings });
+  if (ui.view === 'settings') render();
 }
 
 export function setSync(key, value, rerender = false) {

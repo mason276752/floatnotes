@@ -27,6 +27,10 @@ export function viewSettings() {
     `<option value="${v}"${s.language === v ? ' selected' : ''}>${label}</option>`).join('')}</select>`;
   const intervalSelect = `<select class="select" data-sync-select="intervalMin">${[0, 1, 5, 15, 30, 60].map((m) =>
     `<option value="${m}"${sync.intervalMin === m ? ' selected' : ''}>${esc(m ? t('set.sync.interval.min', { n: m }) : t('set.sync.interval.off'))}</option>`).join('')}</select>`;
+  // Sync: off, S3 or git; only one at a time.
+  const mode = sync.enabled ? (sync.provider === 'git' ? 'git' : 's3') : 'off';
+  const modeSeg = `<div class="seg" data-sync-mode>${[['off', t('set.sync.mode.off')], ['s3', 'S3'], ['git', 'Git']].map(([v, label]) =>
+    `<button data-val="${v}" class="${mode === v ? 'on' : ''}">${esc(label)}</button>`).join('')}</div>`;
   const range = (key, min, max, step, value) => `<input class="range" type="range" min="${min}" max="${max}" step="${step}" value="${value}" data-range="${key}">`;
   return `<div class="settings">
     <div class="set-group">
@@ -34,6 +38,7 @@ export function viewSettings() {
       ${row(t('set.language'), langSelect)}
       ${row(t('set.theme'), seg('theme', [['dark', t('set.theme.dark')], ['light', t('set.theme.light')], ['system', t('set.theme.system')]]))}
       ${row(t('set.fontSize'), seg('fontSize', [['s', 'S'], ['m', 'M'], ['l', 'L']]))}
+      ${row(t('set.colorTheme'), `<button class="btn" data-act="openThemes">${esc(s.colorTheme ? s.colorTheme.replace(/\.sntheme$/i, '') : t('set.colorTheme.builtin'))} ›</button>`, t('set.colorTheme.hint'))}
     </div>
     <div class="set-group">
       <div class="section">${esc(t('set.editor'))}</div>
@@ -43,7 +48,8 @@ export function viewSettings() {
       <div class="section">${esc(t('set.panel'))}</div>
       ${row(t('set.side'), seg('side', [['left', t('set.side.left')], ['right', t('set.side.right')]]))}
       ${row(t('set.width'), range('width', MIN_W, MAX_W, 10, s.width))}
-      ${row(t('set.reveal'), toggle('revealOnHover'), t('set.reveal.hint'))}
+      ${row(t('set.opacity'), range('opacity', 30, 100, 5, Math.round(s.opacity * 100)))}
+      ${row(t('set.edgeSwipe'), toggle('edgeSwipe'), t('set.edgeSwipe.hint'))}
       ${row(t('set.hideOnBlur'), toggle('hideOnBlur'), t('set.hideOnBlur.hint'))}
       ${row(t('set.handle'), toggle('showHandle'), t('set.handle.hint'))}
       ${row(t('set.handlePos'), range('handlePosition', 0, 100, 1, Math.round(s.handlePosition * 100)))}
@@ -55,19 +61,24 @@ export function viewSettings() {
     </div>
     <div class="set-group">
       <div class="section">${esc(t('set.sync'))}</div>
-      ${row(t('set.sync.enable'), syncToggle('enabled'), t('set.sync.enable.hint'))}
-      <div class="fields">
+      ${row(t('set.sync.mode'), modeSeg, t('set.sync.mode.hint'))}
+      ${mode === 's3' ? `<div class="fields">
         ${syncField('endpoint', t('set.sync.endpoint'), 'https://s3.us-east-1.amazonaws.com')}
         <div class="field-row">${syncField('region', t('set.sync.region'), 'us-east-1', true)}${syncField('bucket', t('set.sync.bucket'), 'my-notes', true)}</div>
         ${syncField('prefix', t('set.sync.prefix'), 'floatnotes')}
         ${syncField('accessKey', t('set.sync.accessKey'), 'AKIA…')}
         <label class="field"><span>${esc(t('set.sync.secret'))}</span><input type="password" id="sync-secret" placeholder="${esc(store.secretSaved ? t('set.sync.secret.saved') : t('set.sync.secret.ph'))}" autocomplete="off"></label>
       </div>
-      ${row(t('set.sync.pathStyle'), syncToggle('pathStyle'), t('set.sync.pathStyle.hint'))}
-      ${row(t('set.sync.interval'), intervalSelect)}
-      <div class="set-row buttons"><button class="btn" data-act="syncTest">${esc(t('set.sync.test'))}</button><button class="btn" data-act="syncNow"${sync.enabled ? '' : ' disabled'}>${esc(t('set.sync.now'))}</button></div>
-      <div class="sync-status ${sync.enabled ? store.syncStatus.state : 'idle'}" id="sync-status">${esc(sync.enabled ? syncStatusText() : '')}</div>
-      <div class="hint-block">${esc(t('set.sync.note'))}</div>
+      ${row(t('set.sync.pathStyle'), syncToggle('pathStyle'), t('set.sync.pathStyle.hint'))}` : ''}
+      ${mode === 'git' ? `<div class="fields">
+        <div class="field"><span>${esc(t('set.sync.gitDir'))}</span><div class="dir-row"><input type="text" data-sync="gitDir" value="${esc(sync.gitDir || '')}" placeholder="~/Notes" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"><button class="btn" data-act="chooseGitDir">${esc(t('set.sync.choose'))}</button></div></div>
+        ${syncField('gitRemote', t('set.sync.gitRemote'), 'git@github.com:you/notes.git')}
+        ${syncField('gitBranch', t('set.sync.gitBranch'), 'main')}
+      </div>` : ''}
+      ${mode !== 'off' ? `${row(t('set.sync.interval'), intervalSelect)}
+      <div class="set-row buttons"><button class="btn" data-act="syncTest">${esc(t('set.sync.test'))}</button><button class="btn" data-act="syncNow">${esc(t('set.sync.now'))}</button></div>
+      <div class="sync-status ${store.syncStatus.state}" id="sync-status">${esc(syncStatusText())}</div>
+      <div class="hint-block">${esc(t(mode === 'git' ? 'set.sync.git.note' : 'set.sync.note'))}</div>` : ''}
     </div>
     <div class="set-group">
       <div class="section">${esc(t('set.data'))}</div>

@@ -1,8 +1,9 @@
 //! Sync with any S3-compatible object store (AWS S3, Cloudflare R2, Backblaze
-//! B2, MinIO, Wasabi, …).
+//! B2, MinIO, Wasabi, …) or a git repository (`git`) — one at a time.
 //!
-//! The bucket holds plain Markdown files people can read and edit (see
-//! `layout`), plus a small manifest. One sync round:
+//! The bucket (or the repository's notes folder) holds plain Markdown files
+//! people can read and edit (see `layout`), plus a small manifest. One sync
+//! round:
 //!
 //! 1. `fetch` — list the prefix, read the manifest, and rebuild the notes
 //!    document from the `.md` files (unchanged files come from a local cache,
@@ -13,26 +14,131 @@
 //!    then delete files that were renamed or removed. Any precondition failure
 //!    means another device wrote meanwhile: the caller starts over from 1.
 //!
-//! The secret access key never touches settings.json: it lives in the macOS
-//! Keychain (or comes from `FLOATNOTES_S3_SECRET`, for testing).
+//! The secret access key never touches settings.json: it lives in its own
+//! owner-only file, sync-secret.json, in the data folder (or comes from
+//! `FLOATNOTES_S3_SECRET`, for testing). Older versions kept it in the macOS
+//! Keychain; it is moved out of there once.
 
+mod git;
 mod layout;
 mod s3;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub use s3::{Client, Target};
-use s3::{Listed, Precondition, sha256_hex};
+use s3::{Listed, Object, Precondition, sha256_hex};
+
+// ---------------------------------------------------------------------------
+// Where to sync
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub enum Target {
+    S3(s3::Target),
+    Git(git::Target),
+}
+
+impl Target {
+    /// `data_dir` is the app's own folder (a git notes folder must stay out of it).
+    pub fn from_settings(
+        s: &storage::SyncSettings,
+        secret: Option<String>,
+        data_dir: &Path,
+    ) -> Result<Target, SyncError> {
+        match s.provider.as_str() {
+            "git" => git::Target::from_settings(s, data_dir).map(Target::Git),
+            _ => s3::Target::from_settings(s, secret).map(Target::S3),
+        }
+    }
+
+    pub fn id(&self) -> String {
+        match self {
+            Target::S3(t) => t.id(),
+            Target::Git(t) => t.id(),
+        }
+    }
+}
+
+/// The store `fetch` and `push` talk to: objects in a bucket, or files in a
+/// git working tree (bracketed by `begin` / `finish`).
+pub enum Client {
+    S3(s3::Client),
+    Git(git::Client),
+}
+
+impl Client {
+    pub fn new(target: Target) -> Client {
+        match target {
+            Target::S3(t) => Client::S3(s3::Client::new(t)),
+            Target::Git(t) => Client::Git(git::Client::new(t)),
+        }
+    }
+
+    fn list(&self) -> Result<HashMap<String, Listed>, SyncError> {
+        match self {
+            Client::S3(c) => c.list(),
+            Client::Git(c) => c.list(),
+        }
+    }
+
+    fn get(&self, name: &str) -> Result<Option<Object>, SyncError> {
+        match self {
+            Client::S3(c) => c.get(name),
+            Client::Git(c) => c.get(name),
+        }
+    }
+
+    fn put(
+        &self,
+        name: &str,
+        body: &[u8],
+        content_type: &str,
+        cond: &Precondition,
+        hash: Option<&str>,
+    ) -> Result<Option<String>, SyncError> {
+        match self {
+            Client::S3(c) => c.put(name, body, content_type, cond, hash),
+            Client::Git(c) => c.put(name, body, content_type, cond, hash),
+        }
+    }
+
+    fn delete(&self, name: &str) -> Result<(), SyncError> {
+        match self {
+            Client::S3(c) => c.delete(name),
+            Client::Git(c) => c.delete(name),
+        }
+    }
+
+    /// Before reading: git brings the folder up to date.
+    fn begin(&self) -> Result<(), SyncError> {
+        match self {
+            Client::S3(_) => Ok(()),
+            Client::Git(c) => c.begin(),
+        }
+    }
+
+    /// After writing: git commits and pushes.
+    fn finish(&self) -> Result<(), SyncError> {
+        match self {
+            Client::S3(_) => Ok(()),
+            Client::Git(c) => c.finish(),
+        }
+    }
+}
 
 use crate::storage;
 
+/// Where older versions kept the secret.
 const KEYCHAIN_SERVICE: &str = "app.floatnotes.s3";
 const KEYCHAIN_ACCOUNT: &str = "secret-access-key";
+pub const SECRET_FILE: &str = "sync-secret.json";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -91,26 +197,53 @@ impl fmt::Display for SyncError {
 // Secret storage
 // ---------------------------------------------------------------------------
 
-pub fn load_secret() -> Option<String> {
+/// The saved secret access key (`dir` is the data folder).
+pub fn load_secret(dir: &Path) -> Option<String> {
     if let Ok(s) = std::env::var("FLOATNOTES_S3_SECRET") {
         return Some(s);
     }
-    security_framework::passwords::get_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
-        .ok()
-        .and_then(|b| String::from_utf8(b).ok())
-        .filter(|s| !s.is_empty())
+    let value: Value = serde_json::from_slice(&fs::read(dir.join(SECRET_FILE)).ok()?).ok()?;
+    value["secretAccessKey"].as_str().filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-pub fn store_secret(secret: &str) -> Result<(), String> {
+/// Save (or, when empty, forget) the secret access key, readable only by this user.
+pub fn store_secret(dir: &Path, secret: &str) -> Result<(), String> {
     if std::env::var("FLOATNOTES_S3_SECRET").is_ok() {
-        return Ok(()); // test override: never touch the real Keychain
+        return Ok(()); // test override: leave the real file alone
     }
+    let path = dir.join(SECRET_FILE);
     if secret.is_empty() {
-        let _ = security_framework::passwords::delete_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
-        return Ok(());
+        return match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
     }
-    security_framework::passwords::set_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, secret.as_bytes())
-        .map_err(|e| e.to_string())
+    let tmp = path.with_extension("tmp~");
+    let bytes = serde_json::to_vec_pretty(&json!({ "secretAccessKey": secret })).map_err(|e| e.to_string())?;
+    let write = || -> std::io::Result<()> {
+        let _ = fs::remove_file(&tmp);
+        let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+        fs::rename(&tmp, &path)
+    };
+    write().map_err(|e| e.to_string())
+}
+
+/// Move a secret saved by an older version from the Keychain into the file;
+/// the Keychain entry is deleted once the file is written.
+pub fn migrate_keychain_secret(dir: &Path) -> Option<String> {
+    if std::env::var("FLOATNOTES_S3_SECRET").is_ok() {
+        return None;
+    }
+    let secret = security_framework::passwords::get_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+        .filter(|s| !s.is_empty())?;
+    if store_secret(dir, &secret).is_ok() {
+        let _ = security_framework::passwords::delete_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
+    }
+    Some(secret)
 }
 
 // ---------------------------------------------------------------------------
@@ -265,6 +398,7 @@ fn import_untracked(
 }
 
 pub fn fetch(client: &Client, cache: &mut Cache) -> Result<Remote, SyncError> {
+    client.begin()?;
     let listing = client.list()?;
     let mut remote = Remote {
         doc: None,
@@ -357,6 +491,9 @@ pub fn fetch(client: &Client, cache: &mut Cache) -> Result<Remote, SyncError> {
 
 /// Does the bucket already hold notes (new or old format)? For "Test connection".
 pub fn probe(client: &Client) -> Result<bool, SyncError> {
+    if let Client::Git(c) = client {
+        return c.probe();
+    }
     let listing = client.list()?;
     Ok(listing.contains_key(layout::MANIFEST)
         || listing.contains_key(layout::LEGACY)
@@ -457,6 +594,7 @@ pub fn push(
             downloaded.push(name);
         }
     }
+    client.finish()?;
     Ok(Pushed { uploaded, downloaded })
 }
 
@@ -504,6 +642,103 @@ pub fn referenced_images(doc: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git").args(args).current_dir(dir).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    fn note_texts(doc: &Value) -> Vec<String> {
+        let mut out = Vec::new();
+        layout::for_each_note(&mut doc.clone(), |n| out.push(n["text"].as_str().unwrap_or("").to_string()));
+        out.sort();
+        out
+    }
+
+    /// Two devices syncing through a bare repository.
+    #[test]
+    fn git_round_trip() {
+        let root = std::env::temp_dir().join(format!("floatnotes-git-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (bare, data, images) = (root.join("remote.git"), root.join("data"), root.join("images"));
+        for d in [&bare, &data, &images] {
+            fs::create_dir_all(d).unwrap();
+        }
+        git(&bare, &["init", "--quiet", "--bare", "-b", "main"]);
+        let device = |name: &str| {
+            let s = storage::SyncSettings {
+                enabled: true,
+                provider: "git".into(),
+                git_dir: root.join(name).to_string_lossy().into_owned(),
+                git_remote: bare.to_string_lossy().into_owned(),
+                git_branch: "main".into(),
+                ..Default::default()
+            };
+            Client::new(Target::from_settings(&s, None, &data).unwrap())
+        };
+        let (a, b) = (device("a"), device("b"));
+        let (mut cache_a, mut cache_b) = (Cache::default(), Cache::default());
+        let none = HashSet::new();
+        let doc = |text: &str, updated: u64| {
+            json!({ "version": 1, "modified": updated, "trash": [], "tombstones": {}, "folders": [{
+                "id": "f1", "name": "Inbox", "color": "", "created": 1, "updated": 1,
+                "notes": [{ "id": "n1", "text": text, "color": "yellow", "created": 1, "updated": updated }] }] })
+        };
+
+        // A starts on an empty remote and pushes its note.
+        let remote_a = fetch(&a, &mut cache_a).unwrap();
+        assert!(remote_a.doc.is_none());
+        push(&a, &doc("# Hello\nfrom A", 10), &remote_a, &mut cache_a, &images, &none).unwrap();
+        let files = git(&bare, &["ls-tree", "-r", "--name-only", "main"]);
+        assert!(files.contains("manifest.json") && files.contains("notes/Inbox/Hello.md"), "{files}");
+
+        // B (a fresh folder) gets it, edits it, pushes.
+        let remote_b = fetch(&b, &mut cache_b).unwrap();
+        assert_eq!(note_texts(remote_b.doc.as_ref().unwrap()), ["# Hello\nfrom A"]);
+        push(&b, &doc("# Hello\nedited on B", 20), &remote_b, &mut cache_b, &images, &none).unwrap();
+
+        // A pushing on top of what it fetched earlier is rejected: fetch and merge again.
+        let stale = push(&a, &doc("# Hello\nstale A", 15), &remote_a, &mut cache_a, &images, &none);
+        assert!(matches!(stale, Err(SyncError::Conflict)), "expected a conflict");
+        let remote_a = fetch(&a, &mut cache_a).unwrap();
+        assert_eq!(note_texts(remote_a.doc.as_ref().unwrap()), ["# Hello\nedited on B"]);
+
+        // A file edited by hand in A's folder (not committed) wins over the remote.
+        fs::write(root.join("a/notes/Inbox/Hello.md"), "# Hello\nhand edit\n").unwrap();
+        fs::write(root.join("a/other.txt"), "not ours").unwrap();
+        let remote_a = fetch(&a, &mut cache_a).unwrap();
+        assert_eq!(note_texts(remote_a.doc.as_ref().unwrap()), ["# Hello\nhand edit"]);
+        let merged = remote_a.doc.clone().unwrap();
+        push(&a, &merged, &remote_a, &mut cache_a, &images, &none).unwrap();
+        let remote_b = fetch(&b, &mut cache_b).unwrap();
+        assert_eq!(note_texts(remote_b.doc.as_ref().unwrap()), ["# Hello\nhand edit"]);
+        // Files that aren't FloatNotes' are neither committed nor removed.
+        assert!(!git(&bare, &["ls-tree", "-r", "--name-only", "main"]).contains("other.txt"));
+        assert!(root.join("a/other.txt").exists());
+
+        // Test connection.
+        assert!(probe(&a).unwrap());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn secret_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("floatnotes-secret-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(load_secret(&dir), None);
+        store_secret(&dir, "abc/123").unwrap();
+        assert_eq!(load_secret(&dir).as_deref(), Some("abc/123"));
+        let mode = fs::metadata(dir.join(SECRET_FILE)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "only the owner may read it");
+        store_secret(&dir, "replaced").unwrap();
+        assert_eq!(load_secret(&dir).as_deref(), Some("replaced"));
+        store_secret(&dir, "").unwrap();
+        assert_eq!(load_secret(&dir), None);
+        store_secret(&dir, "").unwrap(); // forgetting twice is fine
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn finds_image_references() {

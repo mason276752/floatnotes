@@ -12,7 +12,7 @@ import { send } from '../bridge.js';
 import { copyCode } from '../clipboard.js';
 import { t } from '../i18n.js';
 import { uploadImage } from '../images.js';
-import { codeBlockHtml, toHtml } from '../markdown/render.js';
+import { codeBlockHtml, syncLineNumbers, toHtml } from '../markdown/render.js';
 import { domToMarkdown, preText } from '../markdown/serialize.js';
 import { looksLikeMarkdown } from '../markdown/text.js';
 import { toast } from '../ui/toast.js';
@@ -56,7 +56,7 @@ export function mountRich(card, note, caret) {
   ed.addEventListener('keydown', (e) => keydown(e, ed, id));
   ed.addEventListener('paste', onPaste);
   ed.addEventListener('mousedown', (e) => {
-    if (e.target.closest('.cb-bar')) {
+    if (e.target.closest('.cb-ui')) {
       e.preventDefault();
       return;
     }
@@ -82,6 +82,10 @@ export function mountRich(card, note, caret) {
 }
 
 function changed(ed, id) {
+  for (const block of ed.querySelectorAll('.codeblock')) {
+    const pre = block.querySelector('pre');
+    if (pre) syncLineNumbers(block, preText(pre));
+  }
   noteChanged(id, domToMarkdown(ed));
   ed.classList.toggle('is-empty', isEmpty(ed));
   keepCaretVisible();
@@ -184,7 +188,11 @@ function inlineShortcut(ed, ch) {
   for (const rule of INLINE_RULES) {
     const m = before.match(rule.re);
     if (!m) continue;
-    const inner = rule.lead ? m[2] : m[1];
+    // The regexes' \s doesn't cover the zero-width spaces we leave after inline
+    // elements: "`" + ZWSP + "`" must not become an empty (but visible) pill
+    // that the serializer then drops.
+    const inner = (rule.lead ? m[2] : m[1]).replace(/​/g, '');
+    if (!inner.trim()) continue;
     const start = before.length - m[0].length + (rule.lead ? m[1].length : 0);
     const range = document.createRange();
     range.setStart(tn, start);

@@ -3,6 +3,7 @@
 #
 #   scripts/bundle.sh            # build dist/FloatNotes.app
 #   scripts/bundle.sh --install  # ...and copy it to /Applications
+#   scripts/bundle.sh --dmg      # ...and make dist/FloatNotes-<version>.dmg
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -64,6 +65,18 @@ echo "==> ad-hoc code signature"
 codesign --force --sign - --timestamp=none "$APP" >/dev/null
 
 echo "Built $APP"
+
+if [ "${1:-}" = "--dmg" ]; then
+  DMG="$ROOT/dist/FloatNotes-${VERSION}.dmg"
+  echo "==> $DMG"
+  STAGE="$WORK/dmg"
+  mkdir -p "$STAGE"
+  cp -R "$APP" "$STAGE/"
+  ln -s /Applications "$STAGE/Applications"
+  rm -f "$DMG"
+  hdiutil create -quiet -volname "FloatNotes ${VERSION}" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+  echo "Built $DMG"
+fi
 
 if [ "${1:-}" = "--install" ]; then
   echo "==> installing to /Applications"

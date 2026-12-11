@@ -13,10 +13,10 @@ import { t } from './i18n.js';
 import { COLORS, hotkeyLabel, now, uid } from './util.js';
 
 export const DEFAULT_SETTINGS = {
-  theme: 'dark', fontSize: 'm', side: 'right', width: 330, revealOnHover: true, hideOnBlur: true,
+  theme: 'dark', fontSize: 'm', side: 'right', width: 330, opacity: 1, edgeSwipe: true, hideOnBlur: true,
   showHandle: true, handlePosition: 0.5, hotkey: '', launchAtLogin: false, language: 'zh-TW',
-  editorMode: 'rich',
-  sync: { enabled: false, endpoint: '', region: 'us-east-1', bucket: '', prefix: 'floatnotes', accessKey: '', pathStyle: true, intervalMin: 5 },
+  editorMode: 'rich', colorTheme: '',
+  sync: { enabled: false, provider: 's3', endpoint: '', region: 'us-east-1', bucket: '', prefix: 'floatnotes', accessKey: '', pathStyle: true, intervalMin: 5, gitDir: '', gitRemote: '', gitBranch: 'main' },
 };
 
 export const store = {
@@ -26,6 +26,13 @@ export const store = {
   booted: false,
   secretSaved: false,
   syncStatus: { state: 'idle', lastSync: null, code: null, detail: null },
+  /** The active SideNotes theme (file name + parsed JSON; data null = built-in look) and the installed ones. */
+  theme: { name: '', data: null },
+  /** [{ name, bundled }] */
+  themes: [],
+  /** [{ name, bundled, data }] for the gallery's previews; null until loaded. */
+  gallery: null,
+  downloadingThemes: false,
   /** Something changed underneath an open editor / rename / menu; re-render when it closes. */
   pendingRender: false,
 };

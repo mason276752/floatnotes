@@ -1,6 +1,7 @@
-/* Code blocks drawn as a small window: three dots, language, copy button. */
+/* Code blocks: line numbers, and a copy button in the top-right corner on hover. */
 
 .md .codeblock {
+  position: relative;
   border-radius: 8px;
   background: var(--cb-bg);
   box-shadow: 0 0 0 .5px var(--cb-border), 0 1px 3px rgba(0, 0, 0, .12);
@@ -10,58 +11,71 @@
   color: var(--hl-text);
 }
 
-.md .cb-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 24px;
-  padding: 0 4px 0 9px;
-  background: var(--cb-bar);
-  border-bottom: 1px solid var(--cb-border);
+/* Non-editable extras (copy button, line numbers); takes no space itself. */
+.md .cb-ui {
   -webkit-user-select: none;
   user-select: none;
 }
 
-.md .cb-dots { display: flex; gap: 5px; flex: none; }
-.md .cb-dots i { width: 9px; height: 9px; border-radius: 50%; background: #ff5f57; }
-.md .cb-dots i:nth-child(2) { background: #febc2e; }
-.md .cb-dots i:nth-child(3) { background: #28c840; }
-
-.md .cb-lang {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 600 10.5px/1 var(--mono);
-  color: var(--text-faint);
-  text-align: center;
-}
-
 .md .cb-copy {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
   width: 24px;
-  height: 20px;
-  flex: none;
+  height: 22px;
   border-radius: 5px;
   display: grid;
   place-items: center;
+  background: var(--cb-button);
+  box-shadow: 0 0 0 .5px var(--cb-border);
   color: var(--text-dim);
   cursor: pointer;
-  transition: background .12s, color .12s;
+  opacity: 0;
+  transition: opacity .12s, background .12s, color .12s;
 }
+.md .codeblock:hover .cb-copy,
+.md .cb-copy.copied { opacity: 1; }
 .md .cb-copy:hover { background: var(--row-hover); color: var(--text); }
 .md .cb-copy.copied { color: var(--accent); }
 .md .cb-copy svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-.md .codeblock pre {
+.md .codeblock pre,
+.md .cb-lines {
   margin: 0;
-  padding: 8px 11px 9px;
+  /* Left padding is the line-number gutter; --ln-digits is set per block. */
+  padding: 8px 11px 9px calc(var(--ln-digits, 1) * 1ch + 22px);
   font: .86em/1.5 var(--mono);
   white-space: pre-wrap;
   word-break: break-word;
   tab-size: 2;
 }
 .md .codeblock code { font: inherit; background: none; padding: 0; }
+
+/* An invisible copy of the code laid exactly over the <pre> (same box, font and
+   wrapping), so each number lines up with the first row of its line. */
+.md .cb-lines {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  color: transparent;
+  pointer-events: none;
+  counter-reset: ln;
+}
+.md .cb-lines > div {
+  position: relative;
+  min-height: 1.5em;
+  counter-increment: ln;
+}
+.md .cb-lines > div::before {
+  content: counter(ln);
+  position: absolute;
+  right: 100%;
+  padding-right: 10px;
+  color: var(--text-faint);
+  opacity: .8;
+}
 
 /* highlight.js tokens */
 .hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-doctag { color: var(--hl-keyword); font-weight: 600; }

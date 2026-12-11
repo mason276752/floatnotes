@@ -7,7 +7,7 @@ import { send } from '../bridge.js';
 import { copyCode } from '../clipboard.js';
 import { commitEdit, runEditorCommand, startEdit } from '../editor/editor.js';
 import { t } from '../i18n.js';
-import { setSetting, setSync } from '../prefs.js';
+import { setSetting, setSync, setSyncFields } from '../prefs.js';
 import {
   back, closeSearch, disarm, go, openFolder, openResult, openSearch, render,
 } from '../render.js';
@@ -67,12 +67,32 @@ function onViewClick(e) {
       case 'restore': restoreTrash(card.dataset.tid); break;
       case 'purge': purgeTrash(card.dataset.tid); break;
       case 'reveal': send('revealData'); break;
+      case 'revealThemes': send('revealThemes'); break;
+      case 'openThemes': go('themes'); break;
+      case 'chooseGitDir': send('chooseGitDir', { message: t('set.sync.chooseTitle') }); break;
+      case 'downloadThemes':
+        store.downloadingThemes = true;
+        send('downloadThemes');
+        render();
+        break;
       case 'export': exportAll(); break;
       case 'quit': flushAll(); send('quit'); break;
       case 'syncTest': flushSecretInput(); send('syncTest'); break;
       case 'syncNow': flushSecretInput(); send('syncNow'); break;
       default: break;
     }
+    return;
+  }
+  const modeBtn = tgt.closest('.seg[data-sync-mode] button');
+  if (modeBtn) {
+    flushSecretInput();
+    const v = modeBtn.dataset.val;
+    setSyncFields(v === 'off' ? { enabled: false } : { enabled: true, provider: v });
+    return;
+  }
+  const pick = tgt.closest('[data-theme-pick]');
+  if (pick) {
+    setSetting('colorTheme', pick.dataset.themePick);
     return;
   }
   const segBtn = tgt.closest('.seg button');
@@ -129,7 +149,8 @@ function onViewChange(e) {
   else if (el.matches('[data-select]')) setSetting(el.dataset.select, el.value);
   else if (el.matches('[data-range]')) {
     const v = Number(el.value);
-    setSetting(el.dataset.range, el.dataset.range === 'handlePosition' ? v / 100 : v);
+    const percent = el.dataset.range === 'handlePosition' || el.dataset.range === 'opacity';
+    setSetting(el.dataset.range, percent ? v / 100 : v);
   }
 }
 
@@ -140,6 +161,9 @@ function onViewInput(e) {
   if (r.dataset.range === 'width') {
     store.settings.width = v;
     send('resize', { width: v });
+  } else if (r.dataset.range === 'opacity') {
+    store.settings.opacity = v / 100;
+    send('opacity', { value: v / 100 });
   } else {
     store.settings.handlePosition = v / 100;
   }
@@ -188,9 +212,9 @@ function onContextMenu(e) {
 }
 
 export function wireView() {
-  // Toolbar buttons and code-block bars must not steal focus / selection from the editor.
+  // Toolbar buttons and code-block copy buttons must not steal focus / selection from the editor.
   view.addEventListener('mousedown', (e) => {
-    if (e.target.closest && e.target.closest('.toolbar button, .cb-bar')) e.preventDefault();
+    if (e.target.closest && e.target.closest('.toolbar button, .cb-ui')) e.preventDefault();
   });
   view.addEventListener('click', onViewClick);
   view.addEventListener('change', onViewChange);

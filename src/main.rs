@@ -3,8 +3,9 @@
 //! Architecture
 //! - Rust owns everything native: two borderless, transparent, always-on-top
 //!   windows (the panel and the small pull tab shown while it is hidden), the
-//!   slide in/out animation, hover-to-reveal, the global shortcut, the menu-bar
-//!   icon, persistence and single-instance handling.
+//!   slide in/out animation, the two-finger swipe at the screen edge, the
+//!   global shortcut, the menu-bar icon, persistence and single-instance
+//!   handling.
 //! - The panel's UI is HTML/CSS/JS rendered by the system WKWebView (via wry),
 //!   served from the binary through the `floatnotes://` scheme.
 //! - The two halves talk through `window.ipc.postMessage` (JS -> Rust) and
@@ -13,6 +14,7 @@
 mod native;
 mod storage;
 mod sync;
+mod themes;
 mod tray;
 
 use std::borrow::Cow;
@@ -20,7 +22,7 @@ use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine;
 use global_hotkey::hotkey::HotKey;
@@ -52,10 +54,11 @@ const HANDLE_H: f64 = 88.0;
 
 const SHOW_SECS: f64 = 0.26;
 const HIDE_SECS: f64 = 0.20;
-/// How long the pointer must rest on the screen edge before the panel slides in.
-const HOVER_DWELL: Duration = Duration::from_millis(220);
-/// How long the pointer may wander off a hover-opened panel before it slides away.
-const LEAVE_GRACE: Duration = Duration::from_millis(500);
+/// Finger travel (points) towards the middle of the screen that opens the panel
+/// from the edge. Matches the pull tab's script (HANDLE_HTML).
+const SWIPE_DISTANCE: f64 = 40.0;
+/// A pause this long between scroll events starts a new gesture.
+const SWIPE_GAP_SECS: f64 = 0.18;
 
 const SCHEME: &str = "floatnotes";
 
@@ -87,6 +90,51 @@ enum UserEvent {
         cache: sync::Cache,
     },
     SyncTested(Result<bool, SyncError>),
+    /// The website's themes were fetched (file names added).
+    ThemesDownloaded(Result<Vec<String>, String>),
+    /// The folder picker closed (None: cancelled).
+    FolderChosen(Option<String>),
+    /// A scroll over another app (see native::monitor_scroll).
+    Scroll(native::Scroll),
+}
+
+/// A two-finger scroll in progress while the pointer is on the screen edge.
+#[derive(Default)]
+struct EdgeSwipe {
+    /// Finger travel towards the middle of the screen.
+    inward: f64,
+    /// Vertical finger travel.
+    cross: f64,
+    last: f64,
+    /// This gesture already opened the panel or turned out to be a scroll.
+    done: bool,
+}
+
+impl EdgeSwipe {
+    /// Feed one scroll event: `inward` is its finger movement towards the middle
+    /// of the screen. True (once per gesture) when the panel should open.
+    fn feed(&mut self, s: &native::Scroll, inward: f64, at_edge: bool) -> bool {
+        if s.momentum {
+            return false; // the fingers have already lifted
+        }
+        if s.began || s.time - self.last > SWIPE_GAP_SECS {
+            *self = EdgeSwipe::default();
+        }
+        self.last = s.time;
+        if self.done || !at_edge {
+            return false;
+        }
+        self.inward += inward;
+        self.cross += s.dy.abs();
+        if self.inward >= SWIPE_DISTANCE && self.inward > self.cross {
+            self.done = true;
+            return true;
+        }
+        if self.cross >= 24.0 && self.cross > 2.0 * self.inward.abs() {
+            self.done = true; // scrolling the window underneath
+        }
+        false
+    }
 }
 
 #[derive(Default)]
@@ -111,28 +159,20 @@ struct Syncer {
     error: Option<(String, String)>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Reveal {
-    /// Hotkey, tray, pull tab click: slide in and take keyboard focus.
-    Focus,
-    /// Pointer rested on the screen edge: slide in without stealing focus.
-    Hover,
-}
-
 struct App {
     storage: Storage,
     settings: Settings,
     panel: Window,
     panel_view: WebView,
     handle: Window,
-    _handle_view: WebView,
+    handle_view: WebView,
     hotkeys: GlobalHotKeyManager,
     hotkey: Option<HotKey>,
     hotkey_error: Option<Value>,
     tray: Option<tray::Tray>,
     proxy: EventLoopProxy<UserEvent>,
     syncer: Syncer,
-    /// Cached so the Keychain is read once per launch, not on every sync.
+    /// The S3 secret access key (sync-secret.json), read once per launch.
     secret: Option<String>,
     _app_menu: Option<tray_icon::menu::Menu>,
 
@@ -140,10 +180,15 @@ struct App {
     shown: bool,
     ui_ready: bool,
     show_when_ready: bool,
-    opened_by_hover: bool,
     prev_app: Option<native::RunningApp>,
-    hover_since: Option<Instant>,
-    leave_since: Option<Instant>,
+    swipe: EdgeSwipe,
+    /// The theme file last sent to the UI and its modification time, to pick up edits.
+    theme_stamp: Option<(String, Option<SystemTime>)>,
+    /// The pull tab is drawn lit (pointer on it, or on the edge).
+    tab_lit: bool,
+    /// The folder picker is open: losing focus to it mustn't hide the panel.
+    picking_folder: bool,
+    _scroll_monitor: Option<objc2::rc::Retained<objc2::runtime::AnyObject>>,
     order_out_at: Option<Instant>,
     last_hide: Instant,
     last_screen_check: Instant,
@@ -188,15 +233,16 @@ impl App {
         Rect::new(x, y, HANDLE_W, HANDLE_H)
     }
 
-    /// Where resting the pointer reveals the panel: the outermost pixel column of
-    /// the screen along the panel's height, plus the pull tab itself.
-    fn in_reveal_zone(&self, p: Point) -> bool {
+    /// The outermost pixel column of the screen, along the panel's height.
+    fn on_edge(&self, p: Point) -> bool {
         let sf = self.screen.frame;
         let vf = self.screen.visible;
-        let on_edge = if self.settings.left() { p.x <= sf.min_x() + 1.0 } else { p.x >= sf.max_x() - 1.0 };
-        let in_band = p.y >= vf.min_y() + EDGE && p.y <= vf.max_y() - EDGE;
-        let on_tab = self.settings.show_handle && self.handle_frame().inset(-2.0, -2.0).contains(p);
-        (on_edge && in_band) || on_tab
+        let at_side = if self.settings.left() { p.x <= sf.min_x() + 1.0 } else { p.x >= sf.max_x() - 1.0 };
+        at_side && p.y >= vf.min_y() + EDGE && p.y <= vf.max_y() - EDGE
+    }
+
+    fn on_tab(&self, p: Point) -> bool {
+        self.settings.show_handle && self.handle_frame().inset(-2.0, -2.0).contains(p)
     }
 
     fn refresh_screen(&mut self) {
@@ -215,34 +261,22 @@ impl App {
 
     // ---------------------------------------------------------------- show / hide
 
-    fn show(&mut self, how: Reveal) {
-        let focus = how == Reveal::Focus;
+    /// Slide in on the display under the pointer and take keyboard focus.
+    fn show(&mut self) {
         if self.shown {
-            if focus {
-                self.opened_by_hover = false;
-                self.focus_panel();
-            }
+            self.focus_panel();
             return;
         }
-        // Hotkey / menu-bar: follow the pointer to whichever display it's on.
-        // Hover: the pointer is already on our screen's edge.
-        if focus {
-            if let Some(s) = native::screen_under_mouse() {
-                self.screen = s;
-            }
-        } else {
-            self.refresh_screen();
+        if let Some(s) = native::screen_under_mouse() {
+            self.screen = s;
         }
         if !native::app_is_active() {
-            // Remember who had the keyboard so hiding can hand it back, even if
-            // the panel was opened by hover and only clicked into later.
+            // Remember who had the keyboard so hiding can hand it back.
             self.prev_app = native::frontmost_other_app();
         }
         self.shown = true;
-        self.opened_by_hover = !focus;
-        self.hover_since = None;
-        self.leave_since = None;
         self.order_out_at = None;
+        self.light_tab(false);
 
         let (on, off) = self.panel_frames();
         let win = self.panel_ns();
@@ -251,12 +285,10 @@ impl App {
             native::set_frame(win, off);
         }
         native::order_front(win);
-        native::animate(win, on, 1.0, SHOW_SECS, true);
+        native::animate(win, on, self.settings.opacity, SHOW_SECS, true);
         native::order_out(self.handle_ns());
-        if focus {
-            self.focus_panel();
-        }
-        self.emit(json!({ "type": "shown", "focused": focus }));
+        self.focus_panel();
+        self.emit(json!({ "type": "shown", "focused": true }));
     }
 
     fn focus_panel(&mut self) {
@@ -272,8 +304,6 @@ impl App {
             return;
         }
         self.shown = false;
-        self.opened_by_hover = false;
-        self.leave_since = None;
         self.last_hide = Instant::now();
         let win = self.panel_ns();
         let had_focus = native::is_key(win) && native::app_is_active();
@@ -291,7 +321,7 @@ impl App {
         if self.shown && native::is_key(self.panel_ns()) && native::app_is_active() {
             self.hide();
         } else {
-            self.show(Reveal::Focus);
+            self.show();
         }
     }
 
@@ -302,6 +332,29 @@ impl App {
             native::order_front(h);
         } else {
             native::order_out(h);
+        }
+    }
+
+    /// Light the pull tab while the pointer is on it, or anywhere on the edge
+    /// where a swipe would open the panel.
+    fn light_tab(&mut self, lit: bool) {
+        if lit != self.tab_lit {
+            self.tab_lit = lit;
+            let _ = self.handle_view.evaluate_script(&format!("document.body.classList.toggle('lit',{lit})"));
+        }
+    }
+
+    /// Two fingers swiping towards the middle of the screen while the pointer
+    /// rests on the screen edge open the panel. Scrolls over the pull tab itself
+    /// go to its web view instead (HANDLE_HTML), which does the same.
+    fn on_scroll(&mut self, s: native::Scroll) {
+        if self.shown || !self.ui_ready || !self.settings.edge_swipe {
+            return;
+        }
+        let inward = if self.settings.left() { s.dx } else { -s.dx };
+        let at_edge = self.on_edge(native::mouse_location());
+        if self.swipe.feed(&s, inward, at_edge) && self.last_hide.elapsed() > Duration::from_millis(250) {
+            self.show();
         }
     }
 
@@ -336,31 +389,19 @@ impl App {
         if now.duration_since(self.last_screen_check) > Duration::from_secs(2) {
             self.last_screen_check = now;
             self.refresh_screen();
+            if self.ui_ready {
+                self.check_theme_file();
+            }
         }
 
         if !self.ui_ready {
             return;
         }
 
-        if !self.shown {
-            if self.settings.reveal_on_hover && self.in_reveal_zone(native::mouse_location()) {
-                let since = *self.hover_since.get_or_insert(now);
-                if now.duration_since(since) >= HOVER_DWELL {
-                    self.show(Reveal::Hover);
-                }
-            } else {
-                self.hover_since = None;
-            }
-        } else if self.opened_by_hover && !native::is_key(self.panel_ns()) {
-            let zone = self.panel_frames().0.inset(-8.0, -8.0);
-            if zone.contains(native::mouse_location()) {
-                self.leave_since = None;
-            } else {
-                let since = *self.leave_since.get_or_insert(now);
-                if now.duration_since(since) >= LEAVE_GRACE {
-                    self.hide();
-                }
-            }
+        if !self.shown && self.settings.show_handle {
+            let p = native::mouse_location();
+            let lit = self.on_tab(p) || (self.settings.edge_swipe && self.on_edge(p));
+            self.light_tab(lit);
         }
     }
 
@@ -380,12 +421,9 @@ impl App {
         {
             consider(t);
         }
-        let watching_edge = !self.shown && self.settings.reveal_on_hover;
-        let watching_leave = self.shown && self.opened_by_hover;
-        if watching_leave || self.hover_since.is_some() {
-            consider(now + Duration::from_millis(40));
-        } else if watching_edge {
-            consider(now + Duration::from_millis(90));
+        if !self.shown && self.ui_ready && self.settings.show_handle {
+            // Watch the pointer to light the pull tab.
+            consider(now + Duration::from_millis(60));
         }
         ControlFlow::WaitUntil(next)
     }
@@ -410,6 +448,72 @@ impl App {
 
     fn emit_error(&self, code: &str, detail: impl ToString) {
         self.emit(json!({ "type": "error", "code": code, "detail": detail.to_string() }));
+    }
+
+    // ---------------------------------------------------------------- themes
+
+    /// Installed and bundled themes, for the theme picker: [{ name, bundled }].
+    fn theme_list(&self) -> Value {
+        json!(
+            themes::all(&self.storage)
+                .into_iter()
+                .map(|(name, bundled)| json!({ "name": name, "bundled": bundled }))
+                .collect::<Vec<_>>()
+        )
+    }
+
+    /// The active theme for the UI: { name, data, themes }. `data` is null for
+    /// the built-in look. A theme that doesn't parse is reported and left out
+    /// (no `data`), so the UI keeps what it shows.
+    fn theme_payload(&mut self) -> Value {
+        let themes = self.theme_list();
+        let name = self.settings.color_theme.clone();
+        if name.is_empty() {
+            self.theme_stamp = None;
+            return json!({ "name": "", "data": null, "themes": themes });
+        }
+        // Watch the user's file (also one appearing over a bundled theme).
+        let modified =
+            self.storage.theme_path(&name).and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+        self.theme_stamp = Some((name.clone(), modified));
+        match themes::read(&self.storage, &name) {
+            Some(Ok(data)) => json!({ "name": name, "data": data, "themes": themes }),
+            Some(Err(err)) => {
+                self.emit(json!({ "type": "error", "code": "themeInvalid", "key": name.trim_end_matches(".sntheme"), "detail": err }));
+                json!({ "name": name, "themes": themes })
+            }
+            None => {
+                self.emit(json!({ "type": "error", "code": "themeInvalid", "key": name.trim_end_matches(".sntheme"), "detail": "not found" }));
+                json!({ "name": "", "data": null, "themes": themes })
+            }
+        }
+    }
+
+    fn emit_theme(&mut self) {
+        let mut payload = self.theme_payload();
+        payload["type"] = json!("theme");
+        self.emit(payload);
+    }
+
+    /// Every theme with its JSON, for the previews in the theme gallery.
+    fn emit_theme_gallery(&self) {
+        let themes: Vec<Value> = themes::all(&self.storage)
+            .into_iter()
+            .filter_map(|(name, bundled)| {
+                let data = themes::read(&self.storage, &name)?.ok()?;
+                Some(json!({ "name": name, "bundled": bundled, "data": data }))
+            })
+            .collect();
+        self.emit(json!({ "type": "themes", "themes": themes, "gallery": true }));
+    }
+
+    /// Re-send the active theme when its file changes (someone is editing it).
+    fn check_theme_file(&mut self) {
+        let Some((name, modified)) = &self.theme_stamp else { return };
+        let now = self.storage.theme_path(name).and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+        if now != *modified {
+            self.emit_theme();
+        }
     }
 
     // ---------------------------------------------------------------- sync
@@ -439,7 +543,7 @@ impl App {
             self.syncer.pending = true;
             return;
         }
-        let target = match sync::Target::from_settings(&self.settings.sync, self.secret.clone()) {
+        let target = match sync::Target::from_settings(&self.settings.sync, self.secret.clone(), &self.storage.dir) {
             Ok(t) => t,
             Err(err) => return self.finish_sync(Err(err)),
         };
@@ -498,7 +602,7 @@ impl App {
         if let Err(err) = self.storage.save_notes(&data) {
             return self.finish_sync(Err(SyncError::Local(err.to_string())));
         }
-        let target = match sync::Target::from_settings(&self.settings.sync, self.secret.clone()) {
+        let target = match sync::Target::from_settings(&self.settings.sync, self.secret.clone(), &self.storage.dir) {
             Ok(t) => t,
             Err(err) => return self.finish_sync(Err(err)),
         };
@@ -578,7 +682,7 @@ impl App {
     }
 
     fn test_sync(&mut self) {
-        let target = match sync::Target::from_settings(&self.settings.sync, self.secret.clone()) {
+        let target = match sync::Target::from_settings(&self.settings.sync, self.secret.clone(), &self.storage.dir) {
             Ok(t) => t,
             Err(err) => return self.on_sync_tested(Err(err)),
         };
@@ -604,6 +708,7 @@ impl App {
         let cmd = msg["cmd"].as_str().unwrap_or_default();
         match cmd {
             "ready" => {
+                let theme = self.theme_payload();
                 self.emit(json!({
                     "type": "init",
                     "data": self.storage.load_notes(),
@@ -611,6 +716,7 @@ impl App {
                     "secretSaved": self.secret.is_some(),
                     "hotkeyError": self.hotkey_error,
                     "version": env!("CARGO_PKG_VERSION"),
+                    "theme": theme,
                     "dataDir": self.storage.dir.to_string_lossy(),
                 }));
                 self.emit(self.sync_status_json());
@@ -618,7 +724,7 @@ impl App {
                     self.ui_ready = true;
                     self.request_sync(Duration::from_secs(2));
                     if self.show_when_ready {
-                        self.show(Reveal::Focus);
+                        self.show();
                     } else {
                         self.update_handle();
                     }
@@ -636,13 +742,13 @@ impl App {
             },
             "setSecret" => {
                 let secret = msg["secret"].as_str().unwrap_or_default().trim().to_string();
-                match sync::store_secret(&secret) {
+                match sync::store_secret(&self.storage.dir, &secret) {
                     Ok(()) => {
                         self.secret = (!secret.is_empty()).then_some(secret);
                         self.emit_settings(None);
                         self.request_sync(Duration::from_millis(300));
                     }
-                    Err(err) => self.emit_settings(Some(json!({ "code": "keychainFailed", "detail": err }))),
+                    Err(err) => self.emit_settings(Some(json!({ "code": "secretSaveFailed", "detail": err }))),
                 }
             }
             "syncNow" => {
@@ -662,6 +768,14 @@ impl App {
                 if msg["done"].as_bool().unwrap_or(false) {
                     let _ = self.storage.save_settings(&self.settings);
                     self.emit_settings(None);
+                }
+            }
+            // Dragging the opacity slider: preview only; the final value arrives as "settings".
+            "opacity" => {
+                let value = msg["value"].as_f64().unwrap_or(self.settings.opacity);
+                self.settings.opacity = value.clamp(Settings::MIN_OPACITY, 1.0);
+                if self.shown {
+                    native::set_alpha(self.panel_ns(), self.settings.opacity);
                 }
             }
             "saveImage" => {
@@ -687,6 +801,54 @@ impl App {
                 }
             }
             "revealData" => open_path_or_url(&self.storage.dir.to_string_lossy()),
+            "chooseGitDir" => {
+                if !self.picking_folder {
+                    self.picking_folder = true;
+                    let proxy = self.proxy.clone();
+                    let start = self.settings.sync.git_dir.clone();
+                    let start = start
+                        .strip_prefix("~/")
+                        .map_or(start.clone(), |rest| format!("{}/{rest}", std::env::var("HOME").unwrap_or_default()));
+                    native::choose_folder(msg["message"].as_str().unwrap_or_default(), Some(&start), move |path| {
+                        let _ = proxy.send_event(UserEvent::FolderChosen(path));
+                    });
+                }
+            }
+            "revealThemes" => {
+                let dir = self.storage.themes_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                open_path_or_url(&dir.to_string_lossy());
+            }
+            "listThemes" => {
+                let list = self.theme_list();
+                self.emit(json!({ "type": "themes", "themes": list }));
+            }
+            "themeGallery" => self.emit_theme_gallery(),
+            "downloadThemes" => {
+                let have: Vec<String> = themes::all(&self.storage).into_iter().map(|(n, _)| n).collect();
+                let dir = self.storage.dir.clone();
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let result = themes::download_missing(&Storage { dir }, &have);
+                    let _ = proxy.send_event(UserEvent::ThemesDownloaded(result));
+                });
+            }
+            "installTheme" => {
+                let name = msg["name"].as_str().unwrap_or_default();
+                match self.storage.install_theme(name, msg["content"].as_str().unwrap_or_default()) {
+                    Ok(file) => {
+                        let mut s = self.settings.clone();
+                        s.color_theme = file.clone();
+                        self.apply_settings(s);
+                        // Re-installing the active theme: apply_settings saw no change.
+                        self.emit_theme();
+                        self.emit(json!({ "type": "themeInstalled", "name": file }));
+                    }
+                    Err(err) => self.emit(json!({
+                        "type": "error", "code": "themeInvalid", "key": name.trim_end_matches(".sntheme"), "detail": err,
+                    })),
+                }
+            }
             "export" => {
                 let files: Vec<(String, String, String)> = msg["files"]
                     .as_array()
@@ -736,6 +898,7 @@ impl App {
         new.launch_at_login = storage::launch_at_login_enabled();
 
         let geometry_changed = new.side != self.settings.side || new.width != self.settings.width;
+        let theme_changed = new.color_theme != self.settings.color_theme;
         let sync_changed = new.sync != self.settings.sync;
         let side_changed = new.side != self.settings.side;
         self.settings = new;
@@ -743,7 +906,10 @@ impl App {
             error = Some(json!({ "code": "settingsSaveFailed", "detail": err.to_string() }));
         }
         if side_changed {
-            let _ = self._handle_view.evaluate_script(&format!("document.body.className='{}'", self.settings.side));
+            let side = &self.settings.side;
+            let _ = self.handle_view.evaluate_script(&format!(
+                "document.body.classList.remove('left','right');document.body.classList.add('{side}')"
+            ));
         }
         if sync_changed {
             self.syncer.next_periodic = None;
@@ -758,6 +924,12 @@ impl App {
         }
         if geometry_changed && self.shown {
             native::set_frame(self.panel_ns(), self.panel_frames().0);
+        }
+        if theme_changed {
+            self.emit_theme();
+        }
+        if self.shown {
+            native::set_alpha(self.panel_ns(), self.settings.opacity);
         }
         self.update_handle();
         if let Some(tray) = &self.tray {
@@ -797,9 +969,29 @@ impl App {
             UserEvent::SyncFetched { token, result, cache } => self.on_sync_fetched(token, result, cache),
             UserEvent::SyncPushed { token, result, cache } => self.on_sync_pushed(token, result, cache),
             UserEvent::SyncTested(result) => self.on_sync_tested(result),
+            UserEvent::FolderChosen(path) => {
+                self.picking_folder = false;
+                if self.shown {
+                    self.focus_panel();
+                }
+                if let Some(path) = path {
+                    let mut s = self.settings.clone();
+                    s.sync.git_dir = path;
+                    self.apply_settings(s);
+                }
+            }
+            UserEvent::ThemesDownloaded(result) => {
+                match result {
+                    Ok(added) => self.emit(json!({ "type": "themesDownloaded", "added": added })),
+                    Err(err) => self.emit_error("themesDownload", err),
+                }
+                self.emit_theme_gallery();
+            }
+            UserEvent::Scroll(s) => self.on_scroll(s),
             UserEvent::HandleIpc(raw) => {
-                if raw == "click" && self.last_hide.elapsed() > Duration::from_millis(250) {
-                    self.show(Reveal::Focus);
+                // Clicked, or swiped towards the middle of the screen.
+                if raw == "open" && self.last_hide.elapsed() > Duration::from_millis(250) {
+                    self.show();
                 }
             }
             UserEvent::HotKey(ev) => {
@@ -812,18 +1004,18 @@ impl App {
                     if self.shown {
                         self.hide();
                     } else if self.last_hide.elapsed() > Duration::from_millis(250) {
-                        self.show(Reveal::Focus);
+                        self.show();
                     }
                 }
             }
             UserEvent::Menu(ev) => match ev.id.0.as_str() {
                 tray::ID_TOGGLE => self.toggle(),
                 tray::ID_NEW_NOTE => {
-                    self.show(Reveal::Focus);
+                    self.show();
                     self.emit(json!({ "type": "command", "name": "newNote" }));
                 }
                 tray::ID_SETTINGS => {
-                    self.show(Reveal::Focus);
+                    self.show();
                     self.emit(json!({ "type": "command", "name": "settings" }));
                 }
                 tray::ID_HIDE => self.hide(),
@@ -837,13 +1029,13 @@ impl App {
                 _ => {}
             },
             UserEvent::External(cmd) => match cmd.trim() {
-                "show" => self.show(Reveal::Focus),
+                "show" => self.show(),
                 "hide" => self.hide(),
                 "toggle" => {
                     if self.shown {
                         self.hide();
                     } else {
-                        self.show(Reveal::Focus);
+                        self.show();
                     }
                 }
                 "quit" => self.request_quit(),
@@ -914,16 +1106,32 @@ fn safe_ui_path(path: &str) -> bool {
         && path.split('/').all(|c| !c.is_empty() && c != "." && c != ".." && !c.starts_with('.'))
 }
 
+/// The pull tab. Rust adds `lit` to the body while the pointer is on the tab or
+/// the screen edge. Posts "open" on a click or a two-finger swipe towards the
+/// middle of the screen (same rule as App::on_scroll).
 const HANDLE_HTML: &str = r#"<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;height:100%;background:transparent;overflow:hidden;cursor:pointer;-webkit-user-select:none}
 .tab{position:absolute;top:4px;bottom:4px;width:7px;border-radius:5px;
   background:rgba(70,74,78,.55);border:1px solid rgba(255,255,255,.55);
-  box-shadow:0 1px 6px rgba(0,0,0,.35);transition:width .15s ease,background .15s ease}
+  box-shadow:0 1px 6px rgba(0,0,0,.35);transition:background .15s ease,border-color .15s ease}
 body.right .tab{right:3px} body.left .tab{left:3px}
-body:hover .tab{width:9px;background:rgba(90,96,100,.8)}
+body:hover .tab,body.lit .tab{background:rgba(150,156,162,.6);border-color:rgba(255,255,255,.85)}
 </style></head><body class="SIDE"><div class="tab"></div><script>
-document.addEventListener('mousedown',function(e){e.preventDefault();window.ipc.postMessage('click')});
+function post(m){window.ipc.postMessage(m)}
+document.addEventListener('mousedown',function(e){e.preventDefault();post('open')});
 document.addEventListener('contextmenu',function(e){e.preventDefault()});
+var inward=0,cross=0,last=0,done=false;
+addEventListener('wheel',function(e){
+  if(e.timeStamp-last>180){inward=0;cross=0;done=false}
+  last=e.timeStamp;
+  if(done)return;
+  // Wheel deltas follow the content; with natural scrolling that is opposite to the fingers.
+  var fingers=e.webkitDirectionInvertedFromDevice===false?e.deltaX:-e.deltaX;
+  inward+=document.body.classList.contains('left')?fingers:-fingers;
+  cross+=Math.abs(e.deltaY);
+  if(inward>=40&&inward>cross){done=true;post('open')}
+  else if(cross>=24&&cross>2*Math.abs(inward))done=true;
+});
 </script></body></html>"#;
 
 fn mime_for(path: &str) -> &'static str {
@@ -1145,7 +1353,7 @@ fn main() {
         panel,
         panel_view,
         handle,
-        _handle_view: handle_view,
+        handle_view,
         hotkeys,
         hotkey: None,
         hotkey_error: None,
@@ -1158,10 +1366,12 @@ fn main() {
         shown: false,
         ui_ready: false,
         show_when_ready: !start_hidden || first_run,
-        opened_by_hover: false,
         prev_app: None,
-        hover_since: None,
-        leave_since: None,
+        swipe: EdgeSwipe::default(),
+        theme_stamp: None,
+        tab_lit: false,
+        picking_folder: false,
+        _scroll_monitor: None,
         order_out_at: None,
         last_hide: Instant::now() - Duration::from_secs(10),
         last_screen_check: Instant::now(),
@@ -1176,9 +1386,9 @@ fn main() {
         app.storage.load_json(SYNC_STATE).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     app.syncer.cache =
         app.storage.load_json(SYNC_CACHE).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
-    // Only touch the Keychain if sync was ever configured.
+    // Only look for an old Keychain entry if S3 sync was ever configured.
     if !app.settings.sync.access_key.is_empty() {
-        app.secret = sync::load_secret();
+        app.secret = sync::load_secret(&app.storage.dir).or_else(|| sync::migrate_keychain_secret(&app.storage.dir));
     }
 
     let mut instance_lock = instance_lock;
@@ -1186,17 +1396,20 @@ fn main() {
     event_loop.run(move |event, _target, control_flow| {
         match event {
             Event::NewEvents(StartCause::Init) => {
+                let p = app.proxy.clone();
+                app._scroll_monitor = native::monitor_scroll(move |s| {
+                    let _ = p.send_event(UserEvent::Scroll(s));
+                });
+                if app._scroll_monitor.is_none() {
+                    eprintln!("floatnotes: can't watch scrolling; swiping in from the screen edge won't work");
+                }
                 app._app_menu = Some(tray::install_app_menu());
                 app.tray = tray::Tray::new(&app.settings, app.hotkey_label().as_deref());
             }
             Event::UserEvent(ev) => app.on_user_event(ev),
             Event::WindowEvent { window_id, event, .. } if window_id == app.panel.id() => match event {
-                WindowEvent::Focused(true) => {
-                    app.opened_by_hover = false;
-                    app.leave_since = None;
-                }
-                WindowEvent::Focused(false) if app.shown && app.settings.hide_on_blur && !app.opened_by_hover => {
-                    app.hide();
+                WindowEvent::Focused(false) if app.shown && app.settings.hide_on_blur && !app.picking_folder => {
+                    app.hide()
                 }
                 _ => {}
             },
@@ -1214,7 +1427,36 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::hotkey_symbols;
+    use super::{EdgeSwipe, hotkey_symbols, native::Scroll};
+
+    /// Feed `n` scroll events 16 ms apart starting at `t`; returns how many opened the panel.
+    fn swipe(sw: &mut EdgeSwipe, t: &mut f64, n: usize, inward: f64, dy: f64, at_edge: bool, momentum: bool) -> usize {
+        (0..n)
+            .filter(|i| {
+                *t += 0.016;
+                let s = Scroll { dx: 0.0, dy, began: *i == 0 && !momentum, momentum, time: *t };
+                sw.feed(&s, inward, at_edge)
+            })
+            .count()
+    }
+
+    #[test]
+    fn edge_swipe() {
+        let mut sw = EdgeSwipe::default();
+        let mut t = 100.0;
+        assert_eq!(swipe(&mut sw, &mut t, 30, 8.0, 0.0, true, false), 1, "opens once per gesture");
+        assert_eq!(swipe(&mut sw, &mut t, 30, 8.0, 0.0, true, true), 0, "momentum is ignored");
+        assert_eq!(swipe(&mut sw, &mut t, 30, -8.0, 0.0, true, false), 0, "outwards does nothing");
+        assert_eq!(swipe(&mut sw, &mut t, 3, 8.0, 0.0, true, false), 0, "too short");
+        assert_eq!(swipe(&mut sw, &mut t, 30, 8.0, 0.0, false, false), 0, "pointer not on the edge");
+        assert_eq!(swipe(&mut sw, &mut t, 30, 2.0, 10.0, true, false), 0, "vertical scroll that drifts");
+        // A new gesture after a pause, even without a "began" phase (Magic Mouse, some apps).
+        t += 1.0;
+        let s = Scroll { dx: 0.0, dy: 0.0, began: false, momentum: false, time: t };
+        assert!(!sw.feed(&s, 30.0, true));
+        let s = Scroll { time: t + 0.016, ..s };
+        assert!(sw.feed(&s, 30.0, true));
+    }
 
     #[test]
     fn ui_assets_are_embedded() {

@@ -11,13 +11,13 @@ export function viewFolders() {
   if (!folders.length) {
     return emptyState(ICON.folder.replace('class="ico"', ''), t('empty.noFolders'), t('empty.noFoldersHtml'));
   }
-  return folders.map((f) => {
+  return `<div class="list-card">${folders.map((f) => {
     const name = ui.renaming === f.id
       ? `<input class="rename" value="${esc(f.name)}" spellcheck="false" maxlength="80">`
       : `<span class="name">${esc(f.name)}</span>`;
     return `<div class="row folder" data-id="${f.id}" data-kind="folder" data-nav draggable="${ui.renaming === f.id ? 'false' : 'true'}">
       ${folderIcon(f)}${name}<span class="count">${f.notes.length}</span></div>`;
-  }).join('');
+  }).join('')}</div>`;
 }
 
 export function viewFolder() {
@@ -50,7 +50,7 @@ export function viewSearch() {
   let html = '';
   if (folders.length) {
     html += `<div class="section">${esc(t('section.folders'))}</div>`;
-    html += folders.map((f) => `<div class="row folder" data-id="${f.id}" data-nav>${folderIcon(f)}<span class="name">${esc(f.name)}</span><span class="count">${f.notes.length}</span></div>`).join('');
+    html += `<div class="list-card">${folders.map((f) => `<div class="row folder" data-id="${f.id}" data-nav>${folderIcon(f)}<span class="name">${esc(f.name)}</span><span class="count">${f.notes.length}</span></div>`).join('')}</div>`;
   }
   if (notes.length) {
     html += `<div class="section">${esc(t('section.notes', { n: notes.length }))}</div><div class="notes">`;

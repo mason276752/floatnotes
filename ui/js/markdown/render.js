@@ -3,8 +3,8 @@
 //
 // markdown-it gives CommonMark + GFM tables / strikethrough / autolinks; plugins
 // add ==mark== and footnotes; the rules below add task lists, code blocks with
-// a window bar (three dots, language, copy button), syntax highlighting, and
-// links / images that are safe inside the panel.
+// line numbers, a copy button and syntax highlighting, and links / images that
+// are safe inside the panel.
 
 import markdownit from '../../vendor/markdown-it.mjs';
 import markPlugin from '../../vendor/markdown-it-mark.mjs';
@@ -99,14 +99,45 @@ function highlight(code, lang) {
   return html;
 }
 
-/** A code block drawn as a small window: three dots, the language, a copy button. */
+/**
+ * Line numbers: an invisible copy of the code, one <div> per line, laid over the
+ * <pre> (see code.css) so each number sits beside the first row of its line even
+ * when the line wraps. It lives in the non-editable .cb-ui, so copying, the
+ * editor and the Markdown serializer never see it.
+ */
+export function lineNumbersHtml(lines) {
+  return lines.map((line) => `<div>${esc(line)}</div>`).join('');
+}
+
+const digits = (lines) => String(lines.length).length;
+
+/**
+ * A code block: line numbers, and a copy button that shows on hover. The
+ * language is kept in data-lang (for the Markdown fence) and used for highlighting.
+ */
 export function codeBlockHtml(code, lang, editable) {
-  const body = editable ? esc(code) || '<br>' : highlight(code, lang);
-  return `<div class="codeblock"${lang ? ` data-lang="${esc(lang)}"` : ''}>`
-    + `<div class="cb-bar" contenteditable="false"><span class="cb-dots"><i></i><i></i><i></i></span>`
-    + `<span class="cb-lang">${esc(lang)}</span>`
-    + `<button class="cb-copy" title="${esc(t('code.copy'))}" tabindex="-1">${ICON.copy}</button></div>`
+  // Line breaks as &#10; when editable, so toHtml's whitespace trimming can't eat
+  // blank lines at either end.
+  const text = editable ? esc(code).replace(/\n/g, '&#10;') : highlight(code, lang);
+  // A final line break doesn't show a line of its own: give an empty code block,
+  // or one ending in a blank line, a <br> so every line shows (and gets a number).
+  const body = text + (code === '' || code.endsWith('\n') ? '<br>' : '');
+  const lines = code.split('\n');
+  return `<div class="codeblock"${lang ? ` data-lang="${esc(lang)}"` : ''} style="--ln-digits:${digits(lines)}">`
+    + `<div class="cb-ui" contenteditable="false">`
+    + `<button class="cb-copy" title="${esc(t('code.copy'))}" tabindex="-1">${ICON.copy}</button>`
+    + `<div class="cb-lines" aria-hidden="true">${lineNumbersHtml(lines)}</div></div>`
     + `<pre><code class="hljs${lang ? ` language-${esc(lang)}` : ''}">${body}</code></pre></div>`;
+}
+
+/** Re-number a code block edited in place; `text` comes from preText(), which already drops the final break. */
+export function syncLineNumbers(block, text) {
+  const ghost = block.querySelector('.cb-lines');
+  if (!ghost || ghost._text === text) return;
+  const lines = text.split('\n');
+  ghost.innerHTML = lineNumbersHtml(lines);
+  ghost._text = text;
+  block.style.setProperty('--ln-digits', String(digits(lines)));
 }
 
 md.renderer.rules.fence = (tokens, idx, options, env) => {

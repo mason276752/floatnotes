@@ -1,8 +1,14 @@
 /* The settings page. */
 
-.settings { padding: 0 20px 18px; }
+.settings { padding: 0; }
 
-.set-group { margin-bottom: 14px; }
+.set-group {
+  margin-bottom: 12px;
+  padding: 0 16px 6px;
+  background: var(--card-bg);
+  border-radius: 12px;
+  box-shadow: var(--card-shadow), var(--ring);
+}
 .set-group > .section { padding: 12px 0 6px; }
 
 .set-row {
@@ -152,4 +158,83 @@
 .sync-status.error { color: var(--danger); }
 .hint-block { font-size: .8em; color: var(--text-faint); line-height: 1.4; padding: 4px 0 2px; }
 
-.about { text-align: center; color: var(--text-faint); font-size: .84em; padding-top: 6px; }
+.about {
+  display: table;
+  margin: 0 auto 2px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--hdr-bg);
+  color: var(--text-faint);
+  font-size: .84em;
+  box-shadow: var(--card-shadow), var(--ring);
+}
+
+/* ---------------------------------------------------------------- theme gallery */
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.theme-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  text-align: left;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+/* A miniature panel: header pill, a plain note and three colored ones. */
+.theme-tile .tp {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 12px;
+  box-shadow: var(--card-shadow), var(--ring);
+  transition: transform .12s, box-shadow .12s;
+}
+.theme-tile:hover .tp { transform: translateY(-1px); }
+.theme-tile.on .tp { box-shadow: var(--card-shadow), 0 0 0 2px var(--accent); }
+
+.theme-tile .tp-hdr,
+.theme-tile .tp-card { border-radius: 6px; padding: 5px 6px; }
+.theme-tile .tp-hdr { height: 16px; display: flex; align-items: center; }
+.theme-tile .tp-hdr b { width: 42%; height: 5px; border-radius: 3px; background: currentColor; }
+.theme-tile .tp-card { display: flex; flex-direction: column; gap: 3px; }
+.theme-tile .tp-card b { width: 55%; height: 5px; border-radius: 3px; background: currentColor; }
+.theme-tile .tp-card i { height: 3px; border-radius: 2px; background: currentColor; opacity: .45; }
+.theme-tile .tp-card i + i { width: 70%; }
+
+.theme-tile .tp-name {
+  padding: 1px 6px;
+  font-size: .86em;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* The gallery sits over the desktop: give the names a backing. */
+  align-self: flex-start;
+  max-width: 100%;
+  border-radius: 999px;
+  background: var(--hdr-bg);
+}
+.theme-tile .tp-name em { font-style: normal; font-weight: 500; color: var(--text-dim); }
+.themes .credit {
+  display: table;
+  margin: 2px auto 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--hdr-bg);
+  font-size: .8em;
+}
+
+/* The git notes folder: path field and a "Choose…" button. */
+.field .dir-row { display: flex; gap: 6px; align-items: center; }
+.field .dir-row input { flex: 1; min-width: 0; }
+.field .dir-row .btn { flex: none; }

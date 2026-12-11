@@ -1,4 +1,5 @@
-/* Panel layout: grip, header card, content card, footer. */
+/* Panel layout: grip, header pill, then cards floating over the desktop (the
+   content area itself is transparent), and a footer pill. */
 
 #root {
   position: fixed;
@@ -48,6 +49,8 @@
 
 #header {
   background: var(--hdr-bg);
+  color: var(--hdr-text);
+  margin: 0 10px;
   height: 58px;
   flex: none;
   display: flex;
@@ -57,6 +60,8 @@
 }
 
 #header.has-back { padding-left: 10px; }
+#header .icon-btn.accent,
+#header .round-btn.accent { color: var(--hdr-btn); }
 
 .title {
   flex: 1;
@@ -135,18 +140,15 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 12px 0 6px;
+  /* Room for the cards' shadows inside the scroll area's clip. */
+  padding: 4px 10px 14px;
   outline: none;
 }
 
-#view::-webkit-scrollbar { width: 10px; }
-#view::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 128, .35);
-  border-radius: 5px;
-  border: 3px solid transparent;
-  background-clip: content-box;
-}
-#view::-webkit-scrollbar-track { background: transparent; }
+/* No scrollbar: one that takes room (classic scrollbars, a mouse plugged in)
+   would push the cards out of line with the header. Trackpad, wheel and arrow
+   keys still scroll. */
+#view::-webkit-scrollbar { display: none; }
 
 #view.in-fwd > * { animation: in-fwd .2s cubic-bezier(.2, .8, .2, 1); }
 #view.in-back > * { animation: in-back .2s cubic-bezier(.2, .8, .2, 1); }
@@ -159,8 +161,27 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 16px 16px;
+  margin: 2px 10px 0;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: var(--hdr-bg);
+  box-shadow: var(--card-shadow), var(--ring);
 }
+
+/* The top level (the folder list) sits on a panel of its own, with the footer
+   pill inside it, like SideNotes; inside a folder the notes float. A SideNotes
+   theme colors it with folders.list.backgroundColor (--card-bg). */
+body[data-view="folders"] #content {
+  margin: 0 10px;
+  background: var(--card-bg);
+  border-radius: 16px;
+  box-shadow: var(--card-shadow), var(--ring);
+}
+body[data-view="folders"] #view { padding: 6px 0 8px; }
+body[data-view="folders"] #footer { margin: 0 8px 8px; }
+body[data-view="folders"] .list-card,
+body[data-view="folders"] .empty { background: none; box-shadow: none; border-radius: 0; }
+body[data-view="folders"] .list-card { padding: 0; }
 
 #footer .round-btn { width: 30px; height: 30px; opacity: .62; }
 #footer .round-btn:hover,
